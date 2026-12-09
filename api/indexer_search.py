@@ -146,6 +146,12 @@ def predates_scene(scene_date, release, today=None):
         return False
 
 
+class ParentName(str):
+    """A PARENT studio's name among the scene's studio names (v0.265.5). It explains words in a release name only where something else
+    (the exact date, a credited performer) also points at the scene -- never for a title-only match: a parent studio has scenes of its
+    own, often with the same title ("Family_Therapy..Girlfriend.Practice" is the parent's 2020 scene, not the child studio's 2023 one)."""
+
+
 class AliasName(str):
     """A name a credited performer is also known under (the scene's own "as" credit and full-name aliases from StashDB, v0.218.2): any of them in a
     release name counts like the performer's own name (case: credited "as Kitty Wild", the performer is "Xenia Blondi"). `.of` = the performer's own
@@ -554,13 +560,31 @@ def _candidate_plausible(scene_title, scene_date, performer_names, candidate_tit
     # With the scene's studio names known (v0.265.1) the studio / platform / episode code words are explained -- then NOTHING else may be left;
     # the one word the old rule tolerates is exactly the studio word it could not explain, and must not let ANOTHER name through
     # ("NetGirl.Melody.Omg.The.Latest.NG" for another girl's "omg the latest ng" episode).
-    if (studio_names and not _foreign_words(scene_title, performer_names, candidate_title, studio_names)
+    # v0.265.5: only the studio's OWN names (the studio, its site, the names it is posted under) explain words here; a parent studio's name
+    # does not -- a title-only match must not be carried by a sibling or parent studio's scene of the same title.
+    own_names = tuple(n for n in studio_names or () if not isinstance(n, ParentName))
+    if _carries_parent_brand(candidate_title, studio_names, own_names):
+        return False  # "ParentBrand.Girlfriend.Practice": the parent's own scene of that title (the one-word tolerance below must not let it in)
+    if (own_names and not _foreign_words(scene_title, performer_names, candidate_title, own_names)
             and not _date_contradicts(scene_date, candidate_title)):
         return True
     foreign = len(_foreign_words(scene_title, performer_names, candidate_title))
     if foreign > _MAX_FOREIGN_WORDS:
         return False
     return not (foreign == 1 and _date_contradicts(scene_date, candidate_title))
+
+
+def _carries_parent_brand(candidate_title, studio_names, own_names):
+    """True when the release name carries a PARENT studio's whole name (compact, 8+ letters: "FamilyTherapyXXX", "Family_Therapy") and not one of the
+    scene's own studio names: that is a scene of the parent (or of a sibling), not of this studio (v0.265.5)."""
+    parents = [str(n) for n in studio_names or () if isinstance(n, ParentName)]
+    if not parents:
+        return False
+    compact = re.sub(r"[^a-z0-9]", "", (candidate_title or "").lower())
+    if not any(len(v) >= 8 and v in compact for name in parents for v in _studio_variants(name)):
+        return False
+    # whole names only: the child and the parent often share a word ("Anal Therapy" / "Family Therapy"), which says nothing
+    return not any(len(v) >= 5 and v in compact for name in own_names or () for v in _studio_variants(str(name)))
 
 
 def _release_prefix_is_studio(candidate_title, studio_names):
@@ -1709,7 +1733,7 @@ def search_and_grab(db, whisparr_client, movie_id, provider, scene_stashdb_id, s
     parents = parent_studio_names(db, provider, scene_stashdb_id, studio_name)
     site_names = studio_site_names(db, provider, scene_stashdb_id, studio_name, parents)
     learned_names = _safe(lambda: release_repo.learned_posting_names(db, studio_name), [])
-    studio_names = tuple(n for n in [studio_name, *parents, *site_names, *learned_names] if n)
+    studio_names = tuple(n for n in [studio_name, *[ParentName(x) for x in parents if x], *site_names, *learned_names] if n)
 
     try:
         if search_source is not None:

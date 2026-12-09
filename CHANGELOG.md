@@ -6,6 +6,9 @@ Version rules (from 0.199.0 on; before, almost every change raised the MINOR num
 MINOR = a new capability a user can use, or a change that needs the user to act; MAJOR = something that worked breaks. 1.0.0 comes when the
 install guide has been proven on other machines. Documentation only gets no version.
 
+## 0.265.5
+- **A parent studio's scene of the same title is no longer taken for the scene.** A release that carries the parent studio's name and not the scene's own studio is no longer accepted on its title alone (the parent's name only explains words when the exact date or a credited performer also points at the scene), and such a result no longer ends the search. The wrong-file message now names the other scene's studio and date, e.g. "'Girlfriend Practice' (Family Therapy XXX, 2020-11-14)". Sidecar + plugin (rebuild, Reload plugins).
+
 ## 0.265.4
 - **"Search all stuck scenes / movies" shows a progress bar that survives a reload.** Activity > Stuck shows "Searching the stuck scenes... 12/87 (title)" with a bar under the buttons, also after a reload; the position is kept by the sidecar and asked again every 3 seconds. Sidecar + plugin (rebuild, Reload plugins).
 

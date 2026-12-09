@@ -88,7 +88,7 @@ query($id: ID!) { findScene(id: $id) { id urls { url site { name } } } }
 
 FIND_SCENES_BY_FINGERPRINTS_QUERY = """
 query($fps: [[FingerprintQueryInput!]!]!) {
-  findScenesBySceneFingerprints(fingerprints: $fps) { id title studio { name } }
+  findScenesBySceneFingerprints(fingerprints: $fps) { id title date studio { name } }
 }
 """
 

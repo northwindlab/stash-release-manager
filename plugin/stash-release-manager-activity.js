@@ -792,7 +792,7 @@
           const where = found.list ? ` — which is on ${listName(found.list)}${found.list === 'upgrade' ? ' (not placed automatically)' : ''}.` : ' — not one you are looking for.';
           // The scene's name opens it at the provider (stash-box), its studio is named next to it -- the same title can belong to another studio.
           const sceneLink = () => el('a', { href: sceneUrl(r.provider, found.id), target: '_blank', rel: 'noopener noreferrer', textContent: `"${found.title || found.id}"` });
-          const studioPart = found.studio ? ` (${found.studio})` : '';
+          const studioPart = (found.studio || found.date) ? ` (${[found.studio, found.date].filter(Boolean).join(', ')})` : '';
           foundNote.replaceChildren(...(found.source === 'name'
             ? ['The release name looks like the scene ', sceneLink(), studioPart + (found.list ? `, which is on ${listName(found.list)}` : '') + ' — the hashes of the file do not confirm it.']
             : ['The file is the scene ', sceneLink(), studioPart + where + (found.source === 'known' ? ' (same hashes as a release we already know)' : '')]));

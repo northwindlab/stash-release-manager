@@ -1047,7 +1047,7 @@ def _finalize_verification(db, stash_client, provider_client, provider, stash_id
         try:
             found = identify_wrong_file(db, stash_client, provider_client, provider, stash_id, path)
             if found:
-                detail += f" -- it is the scene {found['title']!r}" + (f", which is on your {found['list']}" if found.get("list") else "")
+                detail += f" -- it is the scene {scene_ref(found)}" + (f", which is on your {found['list']}" if found.get("list") else "")
                 release_repo.set_import_error_for_scene(db, provider, stash_id, "fingerprint_mismatch", detail)
         except Exception:
             logger.exception("identify_wrong_file failed for scene %s", stash_id)
@@ -1084,6 +1084,12 @@ def _grabbed_title_of(db, provider, stash_id):
     return rows[0].get("grabbed_title") if rows else None
 
 
+def scene_ref(found):
+    """'Girlfriend Practice' (Family Therapy XXX, 2020-11-14): the title alone does not say which scene it is -- studios reuse titles (v0.265.5)."""
+    extra = ", ".join(x for x in (found.get("studio"), found.get("date")) if x)
+    return f"{found.get('title')!r}" + (f" ({extra})" if extra else "")
+
+
 def stored_found(row):
     """The other scene a failed import's file was identified as ({"id", "title", "list", "source"}) -- None when nothing was found or not looked up."""
     try:
@@ -1107,8 +1113,9 @@ def _known_release_match(db, provider, stash_id, fps):
                            "ORDER BY id LIMIT 1", [provider, str(stash_id), *args]).fetchone()
         if row is None:
             return None
-        rel = conn.execute("SELECT title, studio_name FROM release WHERE provider = ? AND scene_stashdb_id = ? LIMIT 1", (provider, row["scene_id"])).fetchone()
-    return {"id": row["scene_id"], "title": (rel["title"] if rel else "") or "", "studio": (rel["studio_name"] if rel else None) or None}
+        rel = conn.execute("SELECT title, studio_name, scene_date FROM release WHERE provider = ? AND scene_stashdb_id = ? LIMIT 1", (provider, row["scene_id"])).fetchone()
+    return {"id": row["scene_id"], "title": (rel["title"] if rel else "") or "", "studio": (rel["studio_name"] if rel else None) or None,
+            "date": (rel["scene_date"] if rel else None) or None}
 
 
 def _name_verdict(db, provider, stash_id, grabbed_title):
@@ -1153,6 +1160,7 @@ def identify_wrong_file(db, stash_client, provider_client, provider, stash_id, p
             if str(m.get("id")) == str(stash_id):
                 continue
             item = {"id": m.get("id"), "title": m.get("title") or "", "studio": ((m.get("studio") or {}).get("name") or "") or None,
+                    "date": m.get("date") or m.get("release_date") or None,
                     "list": _list_of_scene(db, provider, m.get("id")), "source": "provider"}
             if best is None or (item["list"] and not best["list"]):
                 best = item
@@ -1174,7 +1182,7 @@ def identify_wrong_file(db, stash_client, provider_client, provider, stash_id, p
     if best["source"] != "name":  # hashes proved it: collected as that scene's release
         known_release.record(db, stash_client, provider, best["id"], path, grabbed, "mismatch", _grab_info_of(db, provider, stash_id))
     how = {"provider": "", "known": " (same hashes as a release we already know)", "name": " (judging by the release name only)"}[best["source"]]
-    history.scene("info", "import", f"The wrong file is the scene {best['title']!r}" + (f" ({best['list']})" if best["list"] else "") + how,
+    history.scene("info", "import", f"The wrong file is the scene {scene_ref(best)}" + (f" ({best['list']})" if best["list"] else "") + how,
                   provider, stash_id, details={"found": best})
     return best
 
