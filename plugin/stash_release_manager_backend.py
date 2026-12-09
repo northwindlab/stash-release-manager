@@ -889,6 +889,8 @@ def main():
         result = _get(sidecar_url, "/download-clients", timeout=15)
     elif mode == "indexer_search_stuck_preview":
         result = _get(sidecar_url, "/indexer-search/stuck", timeout=30)
+    elif mode == "indexer_search_progress":
+        result = _get(sidecar_url, "/indexer-search/progress", timeout=15)
     elif mode == "indexer_search_run_stuck":
         result = _post(sidecar_url, "/indexer-search/run-stuck", {}, timeout=30)
     elif mode == "download_clients_from_prowlarr":

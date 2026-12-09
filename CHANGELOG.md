@@ -6,6 +6,9 @@ Version rules (from 0.199.0 on; before, almost every change raised the MINOR num
 MINOR = a new capability a user can use, or a change that needs the user to act; MAJOR = something that worked breaks. 1.0.0 comes when the
 install guide has been proven on other machines. Documentation only gets no version.
 
+## 0.265.4
+- **"Search all stuck scenes / movies" shows a progress bar that survives a reload.** Activity > Stuck shows "Searching the stuck scenes... 12/87 (title)" with a bar under the buttons, also after a reload; the position is kept by the sidecar and asked again every 3 seconds. Sidecar + plugin (rebuild, Reload plugins).
+
 ## 0.265.3
 - **The search no longer stops at an old scene with the same title.** When the title query returned only older scenes of the same name (posted long before this scene), the search took them for a lead and never asked the studio + date or performer queries -- although the studio's own release existed. The decision whether to widen the search now applies the same "released before the scene" rule as the final pick. Sidecar + plugin version (rebuild, Reload plugins).
 

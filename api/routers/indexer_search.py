@@ -22,6 +22,13 @@ def run_now():
     return _last_result
 
 
+@router.get("/progress")
+def progress():
+    """The running (or just finished) "Search all stuck scenes / movies" runs: {"stuck_scenes": {running, current, total, label}, ...}."""
+    import search_progress
+    return search_progress.snapshot()
+
+
 @router.get("/status")
 def status():
     return {"last_result": _last_result}

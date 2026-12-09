@@ -14,6 +14,7 @@ import unicodedata
 from datetime import date
 
 import film_repo
+import search_progress
 import film_whisparr
 
 logger = logging.getLogger(__name__)
@@ -377,7 +378,13 @@ def search_stuck(db, source):
     """"Search all stuck movies": every stuck movie once, now (search_film(): 1-3 queries each, a plausible release becomes a candidate in Needs
     review, nothing is grabbed). Returns {"searched", "found", "results"}."""
     results = []
-    for f in stuck_films(db):
-        out = search_film(db, film_repo.get(db, f["id"]), source)
-        results.append({"id": f["id"], "title": f["title"], "result": out["result"]})
+    films = stuck_films(db)
+    search_progress.start("stuck_movies", len(films))
+    try:
+        for position, f in enumerate(films):
+            search_progress.update("stuck_movies", position, f["title"])
+            out = search_film(db, film_repo.get(db, f["id"]), source)
+            results.append({"id": f["id"], "title": f["title"], "result": out["result"]})
+    finally:
+        search_progress.finish("stuck_movies")
     return {"searched": len(results), "found": sum(1 for r in results if r["result"] == "needs_review"), "results": results}

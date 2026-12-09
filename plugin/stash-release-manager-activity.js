@@ -276,6 +276,7 @@
     const nMovies = movies && !movies.error ? movies.count || 0 : 0;
     if (!nScenes && !nMovies) return group;
     const status = el('span', { className: 'srw-key-status' });
+    const progress = el('div', { className: 'srw-stuck-progress' });
     const buttons = [];
     if (nScenes) {
       const btn = el('button', {
@@ -287,7 +288,8 @@
         try {
           const r = await window.SRW.runOp('indexer_search_run_stuck');
           status.textContent = r.error ? ` error: ${r.error}`
-            : (r.started ? ` running in the background (${r.count} scene release(s)) -- the result appears in History; reload this page afterwards` : ' nothing to search');
+            : (r.started ? '' : ' nothing to search');
+          if (r.started) pollStuckProgress(progress, true);
         } catch (err) { status.textContent = ` error: ${err.message}`; }
       }));
       buttons.push(btn);
@@ -302,7 +304,8 @@
         try {
           const r = await window.SRW.runOp('films_search_stuck');
           status.textContent = r.error ? ` error: ${r.error}`
-            : (r.started ? ` running in the background (${r.count} movie(s)) -- the result appears in History; reload this page afterwards` : (r.reason || ' nothing to search'));
+            : (r.started ? '' : (r.reason || ' nothing to search'));
+          if (r.started) pollStuckProgress(progress, true);
         } catch (err) { status.textContent = ` error: ${err.message}`; }
       }));
       buttons.push(btn);
@@ -310,7 +313,47 @@
     const bar = el('div', { className: 'srw-toolbar' }, [...buttons, status]);
     const summary = group.querySelector(':scope > summary');
     if (summary) summary.after(bar); else group.prepend(bar);
+    bar.after(progress);
+    pollStuckProgress(progress); // a run started before this render (or before a reload) shows its bar again
     return group;
+  }
+
+  // Progress of "Search all stuck scenes / movies" (v0.265.4). The sidecar keeps the numbers, so the bar is back after a reload; it asks again
+  // every 3 s while something runs and stops when the bar leaves the page.
+  const STUCK_RUN_LABELS = { stuck_scenes: 'Searching the stuck scenes', stuck_movies: 'Searching the stuck movies' };
+  const stuckPollTimers = new WeakMap();
+  async function pollStuckProgress(wrap, justStarted) {
+    const { el } = window.SRW;
+    if (stuckPollTimers.has(wrap)) return; // already polling this bar
+    let waitForStart = justStarted ? 8 : 0; // right after the click the run needs a moment before it reports; ask a few more times
+    const tick = async () => {
+      if (!wrap.isConnected) { stuckPollTimers.delete(wrap); return; } // the page was left or re-rendered
+      let data = null;
+      try { data = await window.SRW.runOp('indexer_search_progress'); } catch (e) { data = null; }
+      wrap.innerHTML = '';
+      let running = false;
+      for (const [key, job] of Object.entries(data && !data.error ? data : {})) {
+        const label = STUCK_RUN_LABELS[key] || key;
+        if (job.running) {
+          running = true;
+          const pct = job.total ? Math.round((job.current / job.total) * 100) : 0;
+          wrap.appendChild(el('div', { className: 'srw-progress-track' }, [el('div', { className: 'srw-progress-fill', style: `width: ${pct}%` })]));
+          wrap.appendChild(el('div', { className: 'srw-hint', textContent: `${label}... ${job.current}/${job.total}${job.label ? ` (${job.label})` : ''}` }));
+        } else {
+          wrap.appendChild(el('div', { className: 'srw-hint', textContent: `${label}: finished (${job.total}) -- the result is in History; reload this page to see the new list` }));
+        }
+      }
+      if (!running && waitForStart > 0) { // a finished run of earlier today may still be listed: keep asking until the new one reports
+        waitForStart -= 1;
+        if (!wrap.childElementCount) wrap.appendChild(el('div', { className: 'srw-hint', textContent: 'Starting the search...' }));
+        stuckPollTimers.set(wrap, setTimeout(tick, 1500));
+        return;
+      }
+      stuckPollTimers.set(wrap, running ? setTimeout(tick, 3000) : 0);
+      if (!running) stuckPollTimers.delete(wrap);
+    };
+    stuckPollTimers.set(wrap, 0);
+    await tick();
   }
 
   // Torrents that need a look (v0.231.0, torrent_health.py): stalled, stuck, in error or gone from the download client. They sit at the top of

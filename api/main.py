@@ -101,6 +101,7 @@ import film_whisparr
 import film_library
 import torrent_cleanup
 import film_search
+import search_progress
 import film_repo
 import scene_compare
 import scene_alias
@@ -1524,7 +1525,11 @@ def run_indexer_search(only_stuck=False):
             except Exception:
                 logger.exception("run_indexer_search: library pre-check failed, searching without it")
         already_in_library = []
-        for release in pending:
+        if only_stuck:
+            search_progress.start("stuck_scenes", len(pending))
+        for position, release in enumerate(pending):
+            if only_stuck:
+                search_progress.update("stuck_scenes", position, release.get("title"))
             scene_stashdb_id = release["scene_stashdb_id"]
             if scene_stashdb_id in already_in_library:
                 continue
@@ -1632,6 +1637,8 @@ def run_indexer_search(only_stuck=False):
             history.event("info", "job", f"Search all stuck: {len(pending)} release(s) searched, {len(grabbed)} grabbed")
         return result
     finally:
+        if only_stuck:
+            search_progress.finish("stuck_scenes")
         _indexer_search_lock.release()
 
 
