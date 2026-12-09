@@ -1507,11 +1507,14 @@ def _safe(fn, default):
 
 
 def _viable_lead(releases, scene_title, scene_date, performer_names, rejected_titles, taken_titles, studio_names=()):
-    """True when a result looks like this scene AND is not blocklisted / not already taken for another scene -- the only kind of lead that makes
-    the next, wider query unnecessary. (A plausible but blocklisted name used to end the search at the first query: 0.217.1.)"""
+    """True when a result looks like this scene AND is not blocklisted / not already taken for another scene / not posted before the scene -- the only kind of lead
+    that makes the next, wider query unnecessary. (A plausible but blocklisted name used to end the search at the first query: 0.217.1. A title
+    match from an older scene of the same name ("Money Talks 6" for a new "Money talks") did the same until 0.265.3: the studio + date query was
+    never asked.)"""
     rejected = _split_rejected(rejected_titles)
     taken_identities = {_review_identity(t) for t in taken_titles}
     return any(_candidate_plausible(scene_title, scene_date, performer_names, r.get("title"), studio_names)
+               and not predates_scene(scene_date, r)  # v0.265.3: a release posted before the scene is no lead (the pick refuses it as "too old")
                and not _is_rejected(r.get("title"), rejected, r) and _review_identity(r.get("title")) not in taken_identities
                for r in releases)
 

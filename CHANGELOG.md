@@ -6,6 +6,9 @@ Version rules (from 0.199.0 on; before, almost every change raised the MINOR num
 MINOR = a new capability a user can use, or a change that needs the user to act; MAJOR = something that worked breaks. 1.0.0 comes when the
 install guide has been proven on other machines. Documentation only gets no version.
 
+## 0.265.3
+- **The search no longer stops at an old scene with the same title.** When the title query returned only older scenes of the same name (posted long before this scene), the search took them for a lead and never asked the studio + date or performer queries -- although the studio's own release existed. The decision whether to widen the search now applies the same "released before the scene" rule as the final pick. Sidecar + plugin version (rebuild, Reload plugins).
+
 ## 0.265.2
 - **"No Whisparr" really leaves Whisparr alone.** With the Whisparr scope "no_whisparr" but URL and API key still filled in, the blocklist sync, the safety sweep and the import check kept calling Whisparr (an unreachable Whisparr logged a ConnectionError in the History every day). They now skip like the movie jobs do. Sidecar only (rebuild).
 
