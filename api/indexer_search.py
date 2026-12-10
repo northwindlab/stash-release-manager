@@ -441,6 +441,27 @@ def _near_date_studio_match(scene_title, scene_date, performer_names, studio_nam
     return not _foreign_words(scene_title, performer_names, candidate_title, studio_names)
 
 
+def _performer_titled_studio_match(scene_title, scene_date, performer_names, candidate_title, studio_names=()):
+    """A casting-style scene whose title is only its performer's name ("Micky Muffin" at Woodman Casting X): a release that starts with the scene's
+    studio, names the performer, adds nothing else and is dated within 45 days (v0.265.6; StashDB's date for such studios is often weeks off the
+    release's). The title has no word left to check and the same woman has several scenes at such a studio -> never an automatic grab, only
+    offered under "Needs review"."""
+    if not studio_names or not performer_names:
+        return False
+    performer_words = set()
+    for name in performer_names:
+        performer_words.update(_significant_words(name))
+    if [w for w in _significant_words(scene_title) if w not in performer_words]:
+        return False  # the title has words of its own -> _title_plausible() decides
+    own = tuple(n for n in studio_names if not isinstance(n, ParentName))
+    if not _release_prefix_is_studio(candidate_title, own) or not _performer_plausible(performer_names, candidate_title):
+        return False
+    far = _release_date_far_off(scene_date, candidate_title, _REVIEW_MAX_DAYS_SINGLE_PERFORMER)
+    if far is None or far:
+        return False  # undated or too far off
+    return not _foreign_words(scene_title, performer_names, candidate_title, own)
+
+
 _YEAR_RE = re.compile(r"(?<![0-9])(19[89][0-9]|20[0-3][0-9])(?![0-9])")
 
 
@@ -1351,6 +1372,8 @@ def _select_review_candidate(releases, scene_title, scene_date, performer_names,
         if _candidate_plausible(scene_title, scene_date, performer_names, title, studio_names):
             continue  # already auto-acceptable, not a "review" case
         near_date = _near_date_studio_match(scene_title, scene_date, performer_names, studio_name, title, studio_names)
+        titled_by_performer = _performer_titled_studio_match(scene_title, scene_date, performer_names, title, studio_names)
+        near_date = near_date or titled_by_performer  # (the co-star of a casting scene is rarely in the release name)
         if not near_date and not _all_performers_plausible(performer_names, title):
             continue
         if _year_contradicts(scene_title, scene_date, title):

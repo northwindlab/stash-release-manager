@@ -6,6 +6,9 @@ Version rules (from 0.199.0 on; before, almost every change raised the MINOR num
 MINOR = a new capability a user can use, or a change that needs the user to act; MAJOR = something that worked breaks. 1.0.0 comes when the
 install guide has been proven on other machines. Documentation only gets no version.
 
+## 0.265.6
+- **Scenes titled only by their performer go to Needs review.** At casting-style studios the scene title is just the performer's name, so the search found the right releases but rated them "title does not match". Now a release that starts with the studio, names the performer and is dated within 45 days is offered under Needs review (never grabbed automatically).
+
 ## 0.265.5
 - **A parent studio's scene of the same title is no longer taken for the scene.** A release that carries the parent studio's name and not the scene's own studio is no longer accepted on its title alone (the parent's name only explains words when the exact date or a credited performer also points at the scene), and such a result no longer ends the search. The wrong-file message now names the other scene's studio and date, e.g. "'Girlfriend Practice' (Family Therapy XXX, 2020-11-14)". Sidecar + plugin (rebuild, Reload plugins).
 
