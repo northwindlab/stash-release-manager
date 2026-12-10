@@ -801,7 +801,10 @@
             + (check.name_fits === true ? 'The release name fits this scene, so this is probably an encode nobody has registered — "File is correct" keeps it.'
               : check.name_fits === false ? 'The release name does not fit this scene either.' : '');
         }
-        if (found && (found.list === 'wishlist' || !found.list) && found.source !== 'name') {
+        if (found && found.duplicate_of) {
+          foundNote.append(document.createElement('br'), `The library has this exact file already: "${found.duplicate_of.title}" (${found.duplicate_of.path}). The download is a duplicate, so it is not offered for that scene.`);
+        }
+        if (found && (found.list === 'wishlist' || !found.list) && found.source !== 'name' && !found.duplicate_of) {
           extra.push(window.SRW.iconButton('button', 'faArrowRight', 'Use for that scene', {
             title: 'Tag the file as that scene, rename and move it to the naming scheme, count that wishlist scene as imported; this scene goes back on the wishlist and the wrong download is blocklisted',
             onClick: (e) => confirmInline(e.currentTarget,
@@ -813,8 +816,9 @@
                   if (result.error) { fixStatus.textContent = ` error: ${result.error}`; window.SRW.notify('Use for that scene', result.error, 'error'); return; }
                   const org = result.organized || {};
                   const bad = (org.failed || []).length;
-                  window.SRW.notify('Use for that scene', `"${result.title}" is imported from this file` +
-                    ((org.done || []).length ? ' (renamed / moved).' : bad ? ` (renaming failed: ${org.failed[0].reason}).` : (org.not_organized || []).length ? ' (not renamed: it needs a check in Maintenance > Organize library).' : '.'), bad ? 'error' : 'success');
+                  const notOrg = (org.not_organized || [])[0];
+                  window.SRW.notify('Use for that scene', `The file now belongs to "${result.title}" (marked as imported, tagged, "${r.title}" is back on the wishlist). ` +
+                    ((org.done || []).length ? 'It was renamed / moved.' : bad ? `It was NOT renamed: ${org.failed[0].reason}.` : notOrg ? `It was NOT renamed: ${notOrg.reason || 'see Maintenance > Organize library'}.` : 'It already had the right name.'), bad ? 'error' : 'success');
                   if (onChanged) onChanged();
                 } catch (err) { fixStatus.textContent = ` error: ${err.message}`; }
               }),

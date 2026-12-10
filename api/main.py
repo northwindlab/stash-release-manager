@@ -756,7 +756,10 @@ def _organize_scene(scene_id):
     plan = _organizer().plan(None, scene_id=scene_id)
     items = plan["rename"] + plan["move"]
     result = _organizer()._organize_items(items, plan["studio"]) if items else {"done": [], "failed": []}
-    result["not_organized"] = [{"path": i["path"], "reason": i.get("reason") or i.get("check")} for i in plan["needs_check"] + plan["conflict"] + plan["multi_file"]]
+    # a multi-file entry carries "paths", not "path" (KeyError: 'path' broke "Use for that scene" on a scene that already had a file, v0.265.8)
+    result["not_organized"] = [{"path": i.get("path") or ", ".join(i.get("paths") or []),
+                                "reason": i.get("reason") or i.get("check") or ("the scene has several files" if i.get("paths") else None)}
+                               for i in plan["needs_check"] + plan["conflict"] + plan["multi_file"]]
     return result
 
 def _importer():

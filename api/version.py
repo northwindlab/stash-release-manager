@@ -2,4 +2,4 @@
 started"). Keep in step with plugin/stash-release-manager.yml's
 `version:`, PLUGIN_VERSION in plugin/stash-release-manager-core.js
 (the health chip compares it with this one) and CHANGELOG.md on every bump."""
-SIDECAR_VERSION = "0.265.6"
+SIDECAR_VERSION = "0.265.9"

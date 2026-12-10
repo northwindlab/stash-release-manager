@@ -962,6 +962,20 @@ class StashClient:
         scenes = data["findScenes"]["scenes"]
         return scenes[0] if scenes else None
 
+    def other_files_with_oshash(self, oshash, exclude_path=None):
+        """Every Stash file with this oshash except `exclude_path`: [{"scene": id, "title", "path"}] (v0.265.9: the same file already in the library --
+        Stash puts a file with the same hashes into the scene that has it, so "this file belongs to scene X" can be a copy of X's own file)."""
+        if not oshash:
+            return []
+        data = self._graphql("query($v: String!) { findScenes(scene_filter: {oshash: {value: $v, modifier: EQUALS}}) { scenes { id title files { path fingerprints { type value } } } } }",
+                             {"v": oshash})
+        found = []
+        for sc in data["findScenes"]["scenes"]:
+            for f in sc.get("files") or []:
+                if f["path"] != exclude_path and any(fp.get("type", "").lower() == "oshash" and fp.get("value") == oshash for fp in f.get("fingerprints") or []):
+                    found.append({"scene": sc["id"], "title": sc.get("title") or "", "path": f["path"]})
+        return found
+
     # --- Upgrade replacement (2026-09-26, upgrades.on_upgrade_imported()) ---
 
     def scene_files(self, scene_id):

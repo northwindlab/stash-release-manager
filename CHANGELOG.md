@@ -6,6 +6,15 @@ Version rules (from 0.199.0 on; before, almost every change raised the MINOR num
 MINOR = a new capability a user can use, or a change that needs the user to act; MAJOR = something that worked breaks. 1.0.0 comes when the
 install guide has been proven on other machines. Documentation only gets no version.
 
+## 0.265.9
+- **"Use for that scene" no longer turns a copy into a second file.** A downloaded file that is identical to a file the library already has is reported as a duplicate on the Import-failed row, and the action refuses it.
+
+## 0.265.8
+- **"Use for that scene" no longer ends in "renaming failed: KeyError: 'path'".** When the scene the file is given to already has a file, the result now says it was not renamed because the scene has several files; the button's message is clearer.
+
+## 0.265.7
+- **Needs review also offers a studio's release of the same performer when the title differs.** A release of the scene's own studio that names one of its performers and is dated within 45 days is offered under Needs review (never grabbed automatically), nearest date first.
+
 ## 0.265.6
 - **Scenes titled only by their performer go to Needs review.** At casting-style studios the scene title is just the performer's name, so the search found the right releases but rated them "title does not match". Now a release that starts with the studio, names the performer and is dated within 45 days is offered under Needs review (never grabbed automatically).
 

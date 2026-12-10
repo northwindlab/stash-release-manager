@@ -442,24 +442,21 @@ def _near_date_studio_match(scene_title, scene_date, performer_names, studio_nam
 
 
 def _performer_titled_studio_match(scene_title, scene_date, performer_names, candidate_title, studio_names=()):
-    """A casting-style scene whose title is only its performer's name ("Micky Muffin" at Woodman Casting X): a release that starts with the scene's
-    studio, names the performer, adds nothing else and is dated within 45 days (v0.265.6; StashDB's date for such studios is often weeks off the
-    release's). The title has no word left to check and the same woman has several scenes at such a studio -> never an automatic grab, only
-    offered under "Needs review"."""
+    """A release of the scene's own studio that names one of its performers and is dated within 45 days of the scene -- for studios whose scenes
+    are known by the performer (v0.265.6: "Micky Muffin" at Woodman Casting X, whose title is only her name) or whose release date / title the
+    provider has otherwise different (v0.265.7: "Girlfriend Practice" 27.06. vs the release "AnalTherapyXXX.23.06.15.Stella.Barey.Ready"). The
+    same woman can have another scene there, so this is never an automatic grab, only offered under "Needs review". The release's date
+    is required (an undated one proves nothing about the scene)."""
     if not studio_names or not performer_names:
-        return False
-    performer_words = set()
-    for name in performer_names:
-        performer_words.update(_significant_words(name))
-    if [w for w in _significant_words(scene_title) if w not in performer_words]:
-        return False  # the title has words of its own -> _title_plausible() decides
+        return None
     own = tuple(n for n in studio_names if not isinstance(n, ParentName))
     if not _release_prefix_is_studio(candidate_title, own) or not _performer_plausible(performer_names, candidate_title):
-        return False
+        return None
     far = _release_date_far_off(scene_date, candidate_title, _REVIEW_MAX_DAYS_SINGLE_PERFORMER)
     if far is None or far:
-        return False  # undated or too far off
-    return not _foreign_words(scene_title, performer_names, candidate_title, own)
+        return None  # undated or too far off
+    delta = _release_date_delta(scene_date, candidate_title)
+    return delta if delta is not None else None
 
 
 _YEAR_RE = re.compile(r"(?<![0-9])(19[89][0-9]|20[0-3][0-9])(?![0-9])")
@@ -1372,8 +1369,9 @@ def _select_review_candidate(releases, scene_title, scene_date, performer_names,
         if _candidate_plausible(scene_title, scene_date, performer_names, title, studio_names):
             continue  # already auto-acceptable, not a "review" case
         near_date = _near_date_studio_match(scene_title, scene_date, performer_names, studio_name, title, studio_names)
-        titled_by_performer = _performer_titled_studio_match(scene_title, scene_date, performer_names, title, studio_names)
-        near_date = near_date or titled_by_performer  # (the co-star of a casting scene is rarely in the release name)
+        studio_performer_delta = _performer_titled_studio_match(scene_title, scene_date, performer_names, title, studio_names)
+        titled_by_performer = studio_performer_delta is not None and not near_date
+        near_date = near_date or studio_performer_delta is not None  # (the co-star of a casting scene is rarely in the release name)
         if not near_date and not _all_performers_plausible(performer_names, title):
             continue
         if _year_contradicts(scene_title, scene_date, title):
@@ -1405,7 +1403,8 @@ def _select_review_candidate(releases, scene_title, scene_date, performer_names,
         age = r.get("age")
         age = age if age is not None else float("inf")
         size = r.get("size") or 0
-        key = (age, -size)
+        # the weaker "studio + performer + near date" candidates come after the others, the nearest date first
+        key = (1 + studio_performer_delta, age, -size) if titled_by_performer else (0, age, -size)
         if best_key is None or key < best_key:
             best_key, best = key, r
     if best is None:

@@ -1144,6 +1144,21 @@ def _name_verdict(db, provider, stash_id, grabbed_title):
     return fits, other
 
 
+def duplicate_of(stash_client, path, fp_values=None):
+    """The file at `path` is a copy of a file the library already has (same oshash): {"scene", "title", "path"} of that other file, else None
+    (v0.265.9; case: the downloaded "Ready" release was byte-identical to the file "Ready" already had, "Use for that scene" then made it a second file)."""
+    try:
+        if fp_values is None:
+            scene = stash_client.find_scene_by_path(path)
+            file = next((f for f in (scene or {}).get("files", []) if f["path"] == path), None)
+            fp_values = {fp["type"].lower(): fp["value"] for fp in (file or {}).get("fingerprints", []) if fp.get("value")}
+        same = stash_client.other_files_with_oshash(fp_values.get("oshash"), path)
+    except Exception:
+        logger.exception("duplicate check failed")
+        return None
+    return same[0] if same else None
+
+
 def identify_wrong_file(db, stash_client, provider_client, provider, stash_id, path):
     """Which scene is the wrong file at `path` really (v0.260.0, widened v0.260.16)? Looked up in three places, the first answer wins: the provider
     (scenes its hashes are registered at, other than `stash_id`; a scene we are looking for is preferred), our own known releases (same hashes), then
@@ -1178,6 +1193,9 @@ def identify_wrong_file(db, stash_client, provider_client, provider, stash_id, p
                       ("; the release name fits this scene" if fits else "; the release name does not fit this scene either" if fits is not None else ""),
                       provider, stash_id)
         return None
+    twin = duplicate_of(stash_client, path, fp_values)
+    if twin:
+        best = {**best, "duplicate_of": twin}  # the library has this very file already: nothing to "use"
     release_repo.set_mismatch_found_for_scene(db, provider, stash_id, best)
     if best["source"] != "name":  # hashes proved it: collected as that scene's release
         known_release.record(db, stash_client, provider, best["id"], path, grabbed, "mismatch", _grab_info_of(db, provider, stash_id))
@@ -1208,6 +1226,9 @@ def place_file_for_other_scene(db, stash_client, stashdb_client, provider, stash
             return {"error": "the release name only suggests that scene, the file's hashes do not confirm it -- not placed automatically"}
         other = found["id"]
         path = row["pending_import_path"]
+        twin = duplicate_of(stash_client, path)
+        if twin:
+            return {"error": f"the library already has this exact file ({twin['path']}, scene {twin['title']!r}): the download is a duplicate -- use \"Fix wrong download\" / remove it instead"}
         scene = stash_client.find_scene_by_path(path)
         if scene is None:
             return {"error": "Stash has no scene for this file (any more)"}
