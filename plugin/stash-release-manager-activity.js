@@ -326,8 +326,12 @@
     const { el } = window.SRW;
     if (stuckPollTimers.has(wrap)) return; // already polling this bar
     let waitForStart = justStarted ? 8 : 0; // right after the click the run needs a moment before it reports; ask a few more times
+    let seen = false;      // the bar is built BEFORE the page puts it into the document: not connected yet is no reason to stop (v0.265.10)
+    let notYet = 40;       // ... for up to ~20 s
     const tick = async () => {
-      if (!wrap.isConnected) { stuckPollTimers.delete(wrap); return; } // the page was left or re-rendered
+      if (wrap.isConnected) seen = true;
+      else if (!seen && notYet-- > 0) { stuckPollTimers.set(wrap, setTimeout(tick, 500)); return; }
+      else { stuckPollTimers.delete(wrap); return; } // the page was left or re-rendered
       let data = null;
       try { data = await window.SRW.runOp('indexer_search_progress'); } catch (e) { data = null; }
       wrap.innerHTML = '';

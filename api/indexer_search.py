@@ -168,6 +168,26 @@ class MaleName(str):
     him -- release names are named after the women ("HotMilfsFuck.26.10.25.Sofia.Fine...", never "...Tyler.Nixon")."""
 
 
+def strip_studio_initials(performer_names, studio_names):
+    """StashDB lists some studios' performers with the studio's initials as a tag ("Aika Monroe Ls" at Lancelot Styles); no release or search
+    index carries it ("AnalVids.26.11.11.Aika.Monroe"). The performer's name without that last word replaces it (v0.265.11). Only a last word that
+    IS the initials of one of the studio's names, on a name of two or more other letters' words, is dropped."""
+    initials = set()
+    for name in studio_names or ():
+        words = re.findall(r"[A-Za-z0-9]+", str(name))
+        if len(words) >= 2:
+            initials.add("".join(w[0] for w in words).lower())
+    if not initials:
+        return performer_names
+    out = []
+    for name in performer_names or []:
+        words = str(name).split()
+        if not isinstance(name, AliasName) and len(words) >= 3 and words[-1].lower() in initials:
+            name = " ".join(words[:-1])
+        out.append(name)
+    return out
+
+
 def primary_names(performer_names):
     return [n for n in performer_names or [] if not isinstance(n, AliasName)]
 
@@ -1756,6 +1776,7 @@ def search_and_grab(db, whisparr_client, movie_id, provider, scene_stashdb_id, s
     site_names = studio_site_names(db, provider, scene_stashdb_id, studio_name, parents)
     learned_names = _safe(lambda: release_repo.learned_posting_names(db, studio_name), [])
     studio_names = tuple(n for n in [studio_name, *[ParentName(x) for x in parents if x], *site_names, *learned_names] if n)
+    performer_names = strip_studio_initials(performer_names, studio_names)
 
     try:
         if search_source is not None:
