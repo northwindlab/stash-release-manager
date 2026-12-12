@@ -6,6 +6,9 @@ Version rules (from 0.199.0 on; before, almost every change raised the MINOR num
 MINOR = a new capability a user can use, or a change that needs the user to act; MAJOR = something that worked breaks. 1.0.0 comes when the
 install guide has been proven on other machines. Documentation only gets no version.
 
+## 0.265.12
+- **ThePornDB feeds work again.** ThePornDB now allows at most 25 entries per page; the movie and scene feeds asked for 100 and got "422 Unprocessable Entity". They ask for 25 now.
+
 ## 0.265.11
 - **A performer listed with the studio's initials ("Aika Monroe Ls") is found under her plain name.** The search and the match drop a last word that is the initials of the studio's name.
 

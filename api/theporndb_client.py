@@ -62,6 +62,11 @@ def best_image(scene):
     return None
 
 
+# ThePornDB refuses a listing with more than 25 per page ("The per page field must not be greater than 25", 422, seen 2026-12-11: both global
+# feeds failed, the scene scan fell back to the per-entry scan). 100 pages of 100 became 400 pages of 25 (the listing cap stays 10000).
+MAX_PER_PAGE = 25
+
+
 class ThePornDBClient:
     def __init__(self, url, api_key, timeout=15, delay=0.3):
         self.base = url.rstrip("/")
@@ -131,7 +136,7 @@ class ThePornDBClient:
             page += 1
             time.sleep(self.delay)
 
-    def fetch_recent_scenes(self, since_created, per_page=100, max_pages=100):
+    def fetch_recent_scenes(self, since_created, per_page=MAX_PER_PAGE, max_pages=400):
         """Global "recently created" feed (2026-09-25, see
         stashdb_client.fetch_recent_scenes() for the idea). `orderBy=
         recently_created` confirmed live to be strictly created-desc,
@@ -143,6 +148,7 @@ class ThePornDBClient:
         `native_id` uses (site id; the canonical performer's `_id`, i.e.
         the parent profile's when the scene lists a site-specific one),
         as strings."""
+        per_page = min(per_page, MAX_PER_PAGE)
         page = 1
         while page <= max_pages:
             resp = self._get("/scenes", params={"orderBy": "recently_created", "page": page, "per_page": per_page})
@@ -183,10 +189,11 @@ class ThePornDBClient:
         raw = resp.json().get("data") or []
         return raw[0]["created"] if raw else None
 
-    def fetch_recent_movies(self, since_created, per_page=100, max_pages=20):
+    def fetch_recent_movies(self, since_created, per_page=MAX_PER_PAGE, max_pages=80):
         """Global "recently created" MOVIE feed (Phase 3, film_feed.py): the raw /movies records newer than `since_created`, newest first
         (`orderBy=recently_created`, confirmed live 2026-10-06; `site_id` is the same numeric studio id the watchlist keeps as
         `native_id`). Normally ONE request per run. Running out of pages before the watermark raises FeedIncomplete."""
+        per_page = min(per_page, MAX_PER_PAGE)
         page = 1
         while page <= max_pages:
             resp = self._get("/movies", params={"orderBy": "recently_created", "page": page, "per_page": per_page})
