@@ -134,7 +134,7 @@
     const view = statusSectionViews[status];
     if (view && release && change && change.remove) {
       view.patchItems((rows) => rows.filter((x) => !(x.provider === release.provider && x.scene_stashdb_id === release.scene_stashdb_id)));
-      if (status !== 'late' && calendarLive()) calendarCtl.patch(release, { remove: true });
+      if (status !== 'late' && status !== 'recent' && calendarLive()) calendarCtl.patch(release, { remove: true });
       sectionsChanged();
       return null;
     }
@@ -253,9 +253,12 @@
 
     const listModeBtn = el('button', { className: 'srw-btn srw-btn-sm', textContent: 'List' });
     const calModeBtn = el('button', { className: 'srw-btn srw-btn-sm', textContent: 'Calendar' });
+    const recentModeBtn = el('button', { className: 'srw-btn srw-btn-sm', textContent: 'Recently found',
+      title: 'New releases (not on the wishlist yet) of the months BEFORE this one, the newest finds first -- what the Calendar shows in blue when you page back. This month is in the Calendar.' });
     const setActiveModeBtn = () => {
       listModeBtn.classList.toggle('srw-btn-primary', viewMode === 'list');
       calModeBtn.classList.toggle('srw-btn-primary', viewMode === 'calendar');
+      recentModeBtn.classList.toggle('srw-btn-primary', viewMode === 'recent');
     };
     setActiveModeBtn();
     listModeBtn.addEventListener('click', async () => {
@@ -272,7 +275,12 @@
 
     // View switch = navigation (second level, like Stash's pills), not a filter and not an action button.
     // Not placed here: tabifyReleaseSections() puts it on top of the "New releases" pane (it only applies to that pane).
-    viewSwitchRow = el('div', { className: 'srw-subtabs srw-subtabs-inner' }, [listModeBtn, calModeBtn]);
+    recentModeBtn.addEventListener('click', async () => {
+      viewMode = 'recent';
+      setActiveModeBtn();
+      await renderCurrentView(container);
+    });
+    viewSwitchRow = el('div', { className: 'srw-subtabs srw-subtabs-inner' }, [listModeBtn, calModeBtn, recentModeBtn]);
 
     // Shows whether a scan is running RIGHT NOW regardless of what
     // triggered it -- the "Run scan now" button above only ever
@@ -498,6 +506,8 @@
     try {
       if (viewMode === 'calendar') {
         await renderCalendarView(container);
+      } else if (viewMode === 'recent') {
+        await renderRecentView(container);
       } else {
         await renderReleaseList(container);
       }
@@ -887,6 +897,31 @@
     tabifyReleaseSections(container);
   }
 
+  // "Recently found" (v0.265.13): the releases of the months before this one that are still undecided (status new), newest finds first -- the blue cards
+  // one would otherwise page back through the Calendar for. Built like the status sections; it stays in the main pane (the others become tabs).
+  async function renderRecentView(container) {
+    const listWrap = container.querySelector('.srw-releases-page-list');
+    listWrap.textContent = 'Loading...';
+    loadFilterPresets(await window.SRW.runOp('settings_get_all'));
+    applyDefaultPreset(); // the default preset's VR / provider choice applies here too (it is the state the List keeps)
+    const [recent, sections] = await Promise.all([
+      buildStatusSection('recent', 'Recently found', container),
+      buildStatusSections(container),
+    ]);
+    delete recent.dataset.status; // a main pane, not one of the section tabs
+    recent.open = true;
+    recent.classList.add('srw-panel-flat');
+    listWrap.textContent = '';
+    listWrap.append(recent, ...sections);
+    tabifyReleaseSections(container);
+  }
+
+  // The last day of the month before this one, as YYYY-MM-DD ("Recently found" leaves the current month to the Calendar).
+  function endOfLastMonth() {
+    const d = new Date(new Date().getFullYear(), new Date().getMonth(), 0);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
   async function renderReleaseListInner(container) {
     const { el } = window.SRW;
     const listWrap = container.querySelector('.srw-releases-page-list');
@@ -1207,7 +1242,7 @@
   // Status sections (On Wishlist / Imported / Dismissed) -- filtered +
   // paged server-side since 2026-09-26 (was: first 200 rows only, the
   // rest silently cut off). Same filter bar as the List view.
-  const STATUS_SECTION_ORDER = { sent_to_whisparr: 'handoff', imported: 'imported', dismissed: 'day' };
+  const STATUS_SECTION_ORDER = { sent_to_whisparr: 'handoff', imported: 'imported', dismissed: 'day', recent: 'found' };
   const statusSectionViews = {};
 
   async function buildStatusSection(status, label, container) {
@@ -1217,10 +1252,24 @@
     group.dataset.status = status;
     window.SRW.rememberOpen(group, `releases:status:${status}`, false);
     const order = STATUS_SECTION_ORDER[status] || 'day';
-    const sortKey = order === 'handoff' ? 'handoff_at' : (order === 'imported' ? 'imported_at' : null);
+    const sortKey = order === 'handoff' ? 'handoff_at' : (order === 'imported' ? 'imported_at' : (order === 'found' ? 'discovered_at' : null));
     // 'late' = back-catalogue additions (status 'backlog' + late_addition,
     // 2026-09-26) -- otherwise only visible on each entity's page.
-    const isLate = status === 'late';
+    const isRecent = status === 'recent'; // v0.265.13: status new before this month; its rows offer what the Added-late rows offer
+    const isLate = status === 'late' || isRecent;
+    const queryStatus = isRecent ? 'new' : (status === 'late' ? 'backlog' : status);
+    // The server-side query of this section: the Added-late rows are the 'backlog' ones flagged late; "Recently found" is 'new' up to last month's end.
+    const sectionArgs = (f) => {
+      const args = { ...window.SRW.releaseQueryArgs(f), statuses: [queryStatus] };
+      if (status === 'late') args.late_addition = true;
+      if (isRecent) {
+        const last = endOfLastMonth();
+        args.date_until = f.dateUntil && f.dateUntil < last ? f.dateUntil : last;
+        args.late_addition = null;
+        args.undecided = true; // not a scene that is on the wishlist / imported already under another entity
+      }
+      return args;
+    };
     // "Dismiss N on this page" / "Dismiss all N matching" for the wishlist and the late additions (v0.250.0); a wishlist scene that is downloading is not offered.
     const dismissible = (r) => (status === 'sent_to_whisparr' ? !r.download_job_id : isLate);
     let shownRows = [];
@@ -1231,9 +1280,7 @@
       ...(isLate ? { extraActions: window.SRW.bulkAddActions(async () => { await view.reload(); reloadLiveSections(); }) } : {}), // the Added-late rows have Add / Add + search; a wishlist row has other buttons
       getPage: () => shownRows.filter(dismissible), getTotal: () => shownTotal, filterActive: () => shownFiltered,
       loadAll: async () => {
-        const all = await window.SRW.runOp('releases_query', {
-          ...window.SRW.releaseQueryArgs(view.state), statuses: [isLate ? 'backlog' : status], order, per_page: 0, ...(isLate ? { late_addition: true } : {}),
-        });
+        const all = await window.SRW.runOp('releases_query', { ...sectionArgs(view.state), order, per_page: 0 });
         return all.error ? all : groupByScene(all.rows).filter(dismissible);
       },
       onDone: async (scenes, all) => {
@@ -1252,23 +1299,29 @@
       showFilterBarFrom: 10,
       emptyText: 'None.',
       fetchPage: async (f, page, perPage) => {
-        const response = await window.SRW.runOp('releases_query', {
-          ...window.SRW.releaseQueryArgs(f), statuses: [isLate ? 'backlog' : status], order, page, per_page: perPage,
-          ...(isLate ? { late_addition: true } : {}),
-        });
+        const response = await window.SRW.runOp('releases_query', { ...sectionArgs(f), order, page, per_page: perPage });
         if (response.error) return response;
         let items = groupByScene(response.rows);
         if (status === 'sent_to_whisparr') await window.SRW.fillCast(items); // the cast next to the studio on wishlist rows
         if (sortKey) items = items.sort((a, b) => String(b[sortKey] || '').localeCompare(String(a[sortKey] || '')));
         return { total: response.total, items };
       },
-      renderItems: (items) => { shownRows = items; const list = renderStatusItems(items, status, container, bar ? (r) => (dismissible(r) ? bar.checkbox(r) : null) : null); if (bar) bar.update(); return list; },
+      renderItems: (items) => {
+        shownRows = items;
+        const list = renderStatusItems(items, status, container, bar ? (r) => (dismissible(r) ? bar.checkbox(r) : null) : null);
+        if (bar) bar.update();
+        if (isRecent) annotateWhisparrStatus(list, items.filter((r) => r.status !== 'dismissed').slice(0, 50), container); // takes out what the library / Whisparr has already (as the List does)
+        return list;
+      },
       onTotal: (total, active) => {
         shownTotal = total; shownFiltered = active;
         summary.textContent = `${label} — ${total}${active ? ' (filtered)' : ''}`;
         if (bar && !total) { shownRows = []; bar.update(); }
       },
     });
+    if (isRecent) { // the VR / type / provider choice of the List (the default preset), so the 4,000 older VR and clip releases are not all in it
+      Object.assign(view.state, { vr: listVrFilter, type: listTypeFilter, providers: { ...listProviderFilter } });
+    }
     statusSectionViews[status] = view;
     liveSectionViews.add(view); // all four are read again quietly after a change (dismissed / late show new numbers)
     if (bar) group.appendChild(bar.node);
@@ -1301,10 +1354,11 @@
       // imported_at) and, unlike those two, is meant to be reversible --
       // added 2026-09-12 after the user asked what Dismiss actually
       // does and found there was previously no way back once clicked.
-      if (status === 'late') {
+      if (status === 'late' || status === 'recent') {
         li.push(el('span', { className: 'srw-release-date', textContent: r.scene_date || '' }));
-        li.push(window.SRW.buildLateAdditionBadge(r));
-        li.push(window.SRW.buildAddOnlyButton(r, () => renderReleaseList(container)));
+        if (status === 'late') li.push(window.SRW.buildLateAdditionBadge(r));
+        else li.push(el('span', { className: 'srw-release-date', title: 'When the scan found it', textContent: r.discovered_at ? `found ${r.discovered_at.slice(0, 10)}` : '' }));
+        li.push(window.SRW.buildAddOnlyButton(r, () => renderCurrentView(container)));
         li.push(el('button', {
           className: 'srw-btn srw-btn-primary srw-whisparr-action', textContent: 'Add + search',
           title: 'Put it on the wishlist and search the indexers right now',
@@ -1316,7 +1370,7 @@
               });
               if (result.error) { window.SRW.notify(`Adding failed: ${r.title || ''}`, result.error, 'error'); return; }
               window.SRW.notifyHandoff(r.title, result);
-              await renderReleaseList(container);
+              await renderCurrentView(container);
             }),
         }));
         li.push(el('button', {
@@ -1326,8 +1380,8 @@
             const res = await window.SRW.dismissRelease(r);
             unmark();
             // a failed dismiss keeps the row; a good one takes it out of the shown page without a request
-            const ok = window.SRW.releaseDismissedNotice(r, res, () => sectionRowChanged(container, 'late', r, null));
-            if (ok) sectionRowChanged(container, 'late', r, { remove: true });
+            const ok = window.SRW.releaseDismissedNotice(r, res, () => sectionRowChanged(container, status, r, null));
+            if (ok) sectionRowChanged(container, status, r, { remove: true });
           },
         }));
       } else if (status === 'dismissed') {
@@ -1338,7 +1392,7 @@
             await window.SRW.runOp('releases_undismiss', {
               provider: r.provider, scene_stashdb_id: r.scene_stashdb_id,
             });
-            await renderReleaseList(container);
+            await renderCurrentView(container);
           },
         }));
       } else {

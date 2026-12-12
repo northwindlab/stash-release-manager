@@ -299,7 +299,7 @@ def main():
         # routers/releases.py's query().
         keys = ("statuses", "q", "search_description", "search_tags", "entity_type", "vr", "providers",
                 "date_from", "date_until", "page", "per_page", "ids_only", "light", "entities", "late_addition", "order", "upgrades",
-                "pairing", "with_pairings")
+                "pairing", "with_pairings", "undecided")
         result = _post(sidecar_url, "/releases/query", {k: args[k] for k in keys if k in args}, timeout=60)
     elif mode == "releases_bulk_status":
         # Calendar/List "Dismiss N shown" + its Undo, see

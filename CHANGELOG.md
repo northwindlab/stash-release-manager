@@ -6,6 +6,13 @@ Version rules (from 0.199.0 on; before, almost every change raised the MINOR num
 MINOR = a new capability a user can use, or a change that needs the user to act; MAJOR = something that worked breaks. 1.0.0 comes when the
 install guide has been proven on other machines. Documentation only gets no version.
 
+## 0.265.14
+- **"Recently found" no longer lists scenes that are green in the Calendar.** A scene that is new under one watched entity but on the wishlist or imported under another is left out, and so is what the library or Whisparr already has.
+
+## 0.265.13
+- **New view "Recently found" on the Releases page.** Next to List and Calendar: the undecided releases (not on the wishlist yet) of the months before the current one, newest finds first, with Add / Add + search / Dismiss and the usual filters. The current month stays in the Calendar.
+- **Releases of a studio named VR are VR.** "Tiffany Tatum VR", "CuRatedVR" and the like were stored as flat when the provider had not tagged the scene yet and showed up under Non-VR.
+
 ## 0.265.12
 - **ThePornDB feeds work again.** ThePornDB now allows at most 25 entries per page; the movie and scene feeds asked for 100 and got "422 Unprocessable Entity". They ask for 25 now.
 

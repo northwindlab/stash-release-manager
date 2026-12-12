@@ -136,7 +136,7 @@ def query(body: dict):
         late_addition=body.get("late_addition"),
         order=body.get("order") or "day",
         upgrades=body.get("upgrades") if body.get("upgrades") in ("only", "hide") else None,
-        pairing=body.get("pairing") or None,
+        pairing=body.get("pairing") or None, undecided=bool(body.get("undecided")),
     ))
     if body.get("with_pairings") and body.get("entities") is not None:  # the entity page's pairing filter (v0.263.1)
         result["pairings"] = release_repo.pairing_counts(_db, [s for s in body.get("statuses") or ["new"] if s != "dismissed"],

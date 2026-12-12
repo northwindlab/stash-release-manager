@@ -784,6 +784,12 @@ def _movies():
 
 
 vr_check.reapply_thresholds(db)  # thresholds may have changed since the last run
+try:  # v0.265.13: releases of a studio that is named VR but not tagged yet are VR too (undecided ones only)
+    _vr_fixed = release_repo.reclassify_vr_studios(db)
+    if _vr_fixed:
+        logger.info("marked %d release(s) of VR-named studios as VR", _vr_fixed)
+except Exception:
+    logger.exception("VR studio reclassification failed")
 
 
 def _recycle_library_file(local_path):

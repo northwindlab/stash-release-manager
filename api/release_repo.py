@@ -110,6 +110,29 @@ def _scene_fully_dismissed(conn, provider, scene_id):
     return bool(rows) and all(r["status"] == "dismissed" and not r["muted"] for r in rows)
 
 
+# A studio whose own name says VR ("Tiffany Tatum VR", "CuRatedVR", "VRHotwife"): its scenes are VR even when the provider has not (yet) tagged them
+# (v0.265.13: 117 such releases were stored as flat and showed up under "Non-VR"). Capital VR that is not part of a longer capital run or a lower-case word.
+_VR_STUDIO_RE = re.compile(r"(?<![A-Z])VR(?![a-z])")
+
+
+def studio_looks_vr(name):
+    return bool(name and _VR_STUDIO_RE.search(name))
+
+
+def reclassify_vr_studios(db):
+    """Marks the not yet decided releases (new / backlog / dismissed) of a studio that is named VR as VR. Releases on the wishlist or in the
+    library are left alone: their search / quality rules may already run. Returns how many rows changed."""
+    changed = 0
+    with db.connect() as conn:
+        names = [r[0] for r in conn.execute(
+            "SELECT DISTINCT studio_name FROM release WHERE is_vr = 0 AND status IN ('new', 'backlog', 'dismissed') AND studio_name != ''")]
+        for name in names:
+            if studio_looks_vr(name):
+                changed += conn.execute("UPDATE release SET is_vr = 1 WHERE is_vr = 0 AND studio_name = ? AND status IN ('new', 'backlog', 'dismissed')",
+                                        (name,)).rowcount
+    return changed
+
+
 def insert_release(db, conn, scene, provider, entity_type, entity_stashdb_id, status="new", late_addition=False):
     """Insert one (provider, scene, entity) release row within an
     already-open connection (called from watcher.run_scan, which batches
@@ -147,7 +170,7 @@ def insert_release(db, conn, scene, provider, entity_type, entity_stashdb_id, st
             provider, scene["id"], entity_type, entity_stashdb_id, scene.get("title") or "",
             scene.get("date"), scene["created"],
             (scene.get("studio") or {}).get("name") or "", scene.get("image_url"),
-            int(bool(scene.get("is_vr"))), status,
+            int(bool(scene.get("is_vr")) or studio_looks_vr((scene.get("studio") or {}).get("name"))), status,
             # 2026-09-26: description for the "incl. description" filter;
             # '' (not NULL) when the provider has none, so the backfill
             # doesn't re-fetch it.
@@ -283,7 +306,7 @@ _DAY_EXPR = "COALESCE(release.scene_date, substr(release.scene_created, 1, 10))"
 
 def query_releases(db, statuses=("new",), q="", search_description=False, entity_type=None, vr=None,
                    providers=None, date_from=None, date_until=None, page=1, per_page=100, ids_only=False, light=False,
-                   entities=None, late_addition=None, order="day", search_tags=False, upgrades=None, pairing=None):
+                   entities=None, late_addition=None, order="day", search_tags=False, upgrades=None, pairing=None, undecided=False):
     """Server-side filtered + paged release listing (2026-09-26, List view
     paging -- replaces loading up to list_view_limit rows and filtering
     in the browser). Filters apply per release ROW, exactly like the old
@@ -340,6 +363,9 @@ def query_releases(db, statuses=("new",), q="", search_description=False, entity
         where.append("release.upgrade_of IS NOT NULL")
     elif upgrades == "hide":
         where.append("release.upgrade_of IS NULL")
+    if undecided:  # v0.265.14: a scene with a row on the wishlist / imported / failed under ANOTHER watched entity is no longer undecided
+        where.append("NOT EXISTS (SELECT 1 FROM release d WHERE d.provider = release.provider AND d.scene_stashdb_id = release.scene_stashdb_id "
+                     "AND d.status IN ('sent_to_whisparr', 'imported', 'import_failed'))")
     if late_addition is not None:
         where.append("release.late_addition = ?")
         params.append(1 if late_addition else 0)
@@ -358,6 +384,7 @@ def query_releases(db, statuses=("new",), q="", search_description=False, entity
     scenes_sql = f"""SELECT release.provider, release.scene_stashdb_id,
                             MAX({_DAY_EXPR}) AS day, MAX(release.scene_created) AS created,
                             MAX(COALESCE(release.handoff_at, '')) AS handoff,
+                            MAX(COALESCE(release.discovered_at, '')) AS found,
                             MAX(COALESCE(release.imported_at, '')) AS imported,
                             MIN(release.entity_type || '|' || release.entity_stashdb_id) AS ent
                      FROM release WHERE {where_sql}
@@ -372,7 +399,8 @@ def query_releases(db, statuses=("new",), q="", search_description=False, entity
                 etype, _, eid = (r["ent"] or "").partition("|")
                 out.append({"provider": r["provider"], "scene_stashdb_id": r["scene_stashdb_id"], "entity_type": etype, "entity_stashdb_id": eid})
             return {"total": total, "scenes": out}
-        order_sql = {"handoff": "handoff DESC, day DESC", "imported": "imported DESC, day DESC"}.get(
+        order_sql = {"handoff": "handoff DESC, day DESC", "imported": "imported DESC, day DESC",
+                                                         "found": "found DESC, day DESC"}.get(
             order, "day DESC, created DESC")
         page_sql = scenes_sql + f" ORDER BY {order_sql}"
         page_params = list(params)
