@@ -29,7 +29,7 @@ import signal
 import json
 import os
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import time
 from contextlib import asynccontextmanager
 
@@ -89,7 +89,7 @@ from recycle_bin import cleanup_recycle_bin
 from routers.watchlist import router as watchlist_router, init_watchlist_router
 from routers.history import router as history_router
 from routers.covers import router as covers_router, init_covers_router
-from routers.compare import router as compare_router, init_compare_router
+from routers.compare import router as compare_router, init_compare_router, run_recheck as run_review_recheck
 from routers.transfer import router as transfer_router, init_transfer_router
 from routers.setup import router as setup_router, init_setup_router
 from routers.muted_studios import router as muted_studios_router, init_muted_studios_router
@@ -2116,6 +2116,21 @@ async def _duplicate_check_loop():
         await asyncio.sleep(min(max(interval_hours, 0.1), 1) * 3600)  # re-check hourly, like the other loops
 
 
+async def _review_recheck_loop():
+    """Unresolved Review scenes are asked at the providers again (review_recheck.py). The first run is a day after the first start with it, so a
+    dry run can be looked at before."""
+    while True:
+        days = _get_setting("review_recheck_interval_days")
+        if 0 < days < 999 and _connections_ready("review re-check", "stash_url"):
+            if _hours_until_due("review_recheck", 10 ** 9) == 0:  # never ran
+                with db.connect() as conn:
+                    conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('last_run:review_recheck', ?)",
+                                 ((datetime.now(timezone.utc) - timedelta(days=days - 1)).isoformat(),))
+            if _hours_until_due("review_recheck", days * 24) <= 0:
+                await asyncio.to_thread(run_review_recheck)
+        await asyncio.sleep(3600)
+
+
 async def _theporndb_identify_loop():
     while True:
         interval_hours = _get_setting("theporndb_identify_interval_hours")
@@ -2312,7 +2327,7 @@ async def lifespan(app: FastAPI):
         tasks += [asyncio.create_task(loop()) for loop in (
             _scan_loop, _safety_sweep_loop, _stashdb_favorites_loop, _box_favorites_loop, _whisparr_blocklist_sync_loop, _theporndb_identify_loop,
             _inactive_check_loop, _duplicate_check_loop, _film_search_loop, _film_feed_loop, _import_check_loop, _file_import_loop, _torrent_health_loop,
-            _indexer_search_loop, _recycle_bin_cleanup_loop)]
+            _indexer_search_loop, _recycle_bin_cleanup_loop, _review_recheck_loop)]
     app.state.job_tasks = tasks
     yield
     for task in tasks:

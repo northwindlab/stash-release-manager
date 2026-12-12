@@ -54,6 +54,7 @@ def split_exact(client, local_fps, found, tag_id):
     were at picture-hash distance 4). Only a scene that has an exactly equal hash (OSHASH or PHASH, distance 0) registered is a real second owner of the
     file's fingerprint. `local_fps`: iterable of (algorithm, hash). The tag itself always counts as exact. A candidate whose fingerprints cannot be read
     stays in `exact` (the safe side)."""
+    from library_import import _with_retry  # (lazy: library_import uses this module) -- a throttled request (HTTP 429) is asked again
     mine = {(a.upper(), h) for a, h in local_fps if h}
     exact, near = [], []
     for f in found:
@@ -61,7 +62,7 @@ def split_exact(client, local_fps, found, tag_id):
             exact.append(f)
             continue
         try:
-            theirs = {(x["algorithm"].upper(), x["hash"]) for x in client.get_scene_fingerprints(f["id"])}
+            theirs = {(x["algorithm"].upper(), x["hash"]) for x in _with_retry(client.get_scene_fingerprints, f["id"])}
         except Exception:  # noqa: BLE001
             logger.exception("shared fingerprint: fingerprints of %s could not be read", f["id"])
             exact.append(f)
@@ -167,8 +168,9 @@ def make_judge(db, lookup, provider_key):
     def judge(entry, found):
         exact, near = split_exact(client, [(f["algorithm"], f["hash"]) for f in entry.get("fps") or []], found, entry["stashdb_id"])
         ids = [f["id"] for f in exact]
+        from library_import import _with_retry
         try:
-            durations = client.scene_durations(ids) if hasattr(client, "scene_durations") else {}
+            durations = _with_retry(client.scene_durations, ids) if hasattr(client, "scene_durations") else {}
         except Exception:  # noqa: BLE001
             logger.exception("shared fingerprint: lengths of %s failed", ids)
             durations = {}

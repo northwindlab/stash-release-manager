@@ -6,6 +6,22 @@ Version rules (from 0.199.0 on; before, almost every change raised the MINOR num
 MINOR = a new capability a user can use, or a change that needs the user to act; MAJOR = something that worked breaks. 1.0.0 comes when the
 install guide has been proven on other machines. Documentation only gets no version.
 
+## 0.266.4
+- **Scenes you have no longer stay under "Missing from Catalog" when Whisparr is off or not answering.** The quality limit came from Whisparr. Without Whisparr (or when it does not answer) the limit of your own quality profile counts; with no limit set, having the scene is enough.
+
+## 0.266.3
+- **The Fingerprint check against ThePornDB repeats a throttled request** instead of failing.
+
+## 0.266.2
+- **The re-check of Review scenes works at ThePornDB.** Throttled requests are repeated, and one failed lookup no longer loses the scene's other hits.
+
+## 0.266.1
+- **The tag switch of the search works in "Missing from Catalog" and in the Activity lists.** It was shown but did nothing there.
+
+## 0.266.0
+- **"Dismiss" in Maintenance > Review: Identify Scene** for what no provider will ever know, for one scene or a selection, with a "Dismissed" filter and "Restore". The scene keeps its tag and its file.
+- **Unresolved cases are asked at the providers again** (every 30 days, Settings > Jobs, or with a button): a "Later" or "Dismissed" scene comes back to "Open" with a new match (same fingerprint) or a possible one (similar picture: maybe a re-encode, needs review). Nothing is assigned on its own.
+
 ## 0.265.15
 - **The "Recently found" button shows a number.** "Recently found (32)": how many undecided scenes of earlier months are waiting for a decision.
 

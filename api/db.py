@@ -518,9 +518,20 @@ CREATE TABLE IF NOT EXISTS muted_studio (
 -- they stay tagged in Stash but drop out of the default "Open" view. A scene without a row here is "open".
 CREATE TABLE IF NOT EXISTS review_mark (
     scene_id   TEXT PRIMARY KEY,
-    status     TEXT NOT NULL DEFAULT 'later' CHECK (status IN ('later')),
+    status     TEXT NOT NULL DEFAULT 'later' CHECK (status IN ('later', 'dismissed')),
     note       TEXT,
-    marked_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    marked_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    prev_status TEXT  -- what "Restore" of a dismissed scene goes back to (v0.266.0)
+);
+
+-- Matches the re-check of unresolved Review scenes found (v0.266.0, review_recheck.py): `fresh` while the user has not decided again,
+-- `seen` = every candidate ever reported for the scene (it never brings the scene back twice).
+CREATE TABLE IF NOT EXISTS review_hit (
+    scene_id   TEXT PRIMARY KEY,
+    matches    TEXT NOT NULL DEFAULT '[]',
+    seen       TEXT NOT NULL DEFAULT '[]',
+    fresh      INTEGER NOT NULL DEFAULT 0,
+    found_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 -- Fingerprint check of unidentified scenes (v0.170.2): the dry-run result per scene, so it survives a page reload and a restart.
@@ -579,6 +590,7 @@ class Database:
         self._migrate_release_is_vr(conn)
         self._migrate_watchlist_auto_handoff(conn)
         self._migrate_release_backlog_status(conn)
+        self._migrate_review_mark_dismissed(conn)
         self._migrate_library_check_finding_file_paths(conn)
         self._migrate_library_check_run_provider(conn)
         self._migrate_release_download_job(conn)
@@ -1307,6 +1319,24 @@ class Database:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(library_check_run)").fetchall()}
         if "provider" not in cols:
             conn.execute("ALTER TABLE library_check_run ADD COLUMN provider TEXT NOT NULL DEFAULT 'stashdb'")
+
+    def _migrate_review_mark_dismissed(self, conn):
+        """Adds the 'dismissed' status and prev_status to review_mark (v0.266.0): a CHECK constraint cannot be altered, so the table is rebuilt."""
+        row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='review_mark'").fetchone()
+        if row and "'dismissed'" in row["sql"]:
+            return
+        conn.executescript("""
+            ALTER TABLE review_mark RENAME TO review_mark_old;
+            CREATE TABLE review_mark (
+                scene_id    TEXT PRIMARY KEY,
+                status      TEXT NOT NULL DEFAULT 'later' CHECK (status IN ('later', 'dismissed')),
+                note        TEXT,
+                marked_at   TEXT NOT NULL DEFAULT (datetime('now')),
+                prev_status TEXT
+            );
+            INSERT INTO review_mark (scene_id, status, note, marked_at) SELECT scene_id, status, note, marked_at FROM review_mark_old;
+            DROP TABLE review_mark_old;
+        """)
 
     def _migrate_release_backlog_status(self, conn):
         """Adds the 'backlog' status (2026-09-13, see PROGRESS.md's

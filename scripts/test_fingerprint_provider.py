@@ -80,4 +80,30 @@ with tempfile.TemporaryDirectory() as d:
     check("provider_of_finding", library_check_repo.provider_of_finding(db, f2) == "theporndb")
 
 print("\nALL OK" if not fails else f"\n{len(fails)} FAILED")
+
+import requests  # noqa: E402
+import library_import  # noqa: E402
+
+library_import.time.sleep = lambda s: None
+
+
+def http(code):
+    r = requests.Response()
+    r.status_code = code
+    return requests.HTTPError(response=r)
+
+
+class Throttled(Rest):
+    def find_scenes_by_hash(self, h, t):
+        self.calls.append((h, t))
+        if t == "MD5":
+            raise http(422)
+        if len(self.calls) == 1:
+            raise http(429)
+        return [{"id": "S1", "title": "One"}]
+
+
+lookup = fp.HashLookup(Throttled("tok"), delay=0)
+out = lookup.find_scenes_by_fingerprints([[{"hash": "a", "algorithm": "OSHASH"}, {"hash": "m", "algorithm": "MD5"}]])
+check("a throttled request is asked again, a refused MD5 lookup is skipped", [m["id"] for m in out[0]] == ["S1"] and len(lookup.client.calls) == 3)
 sys.exit(1 if fails else 0)

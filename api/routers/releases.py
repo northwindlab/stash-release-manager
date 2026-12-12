@@ -22,7 +22,7 @@ from qbittorrent_client import QbittorrentClient
 from indexer_search import grab_candidate, safe_info_url, RESULT_TITLE_MISMATCH_ONLY
 from sabnzbd_client import SabnzbdClient
 from stash_client import quality_label
-from routers.settings import resolve_whisparr_quality_profiles, resolve_quality_profiles, get_setting_value, DEFAULTS
+from routers.settings import resolve_whisparr_quality_profiles, resolve_quality_profiles, resolve_whisparr_scope_preset, get_setting_value, DEFAULTS
 from verification import verify_downloaded_file
 
 router = APIRouter(prefix="/releases", tags=["releases"])
@@ -1146,32 +1146,40 @@ def library_status(body: LibraryStatusRequest):
     if height_by_id:
         release_repo.clear_image_urls_for_scenes(_db, "stashdb", list(height_by_id.keys()))
 
-    quality_profile_id, vr_quality_profile_id = resolve_whisparr_quality_profiles(_db)
-    whisparr_client = _get_whisparr_client()
+    # v0.266.4: with the preset 'no_whisparr' Whisparr is not asked at all; the limit is the own quality profile's. It is also the stand-in when
+    # Whisparr does not answer -- without it no file the library has would ever count as good enough.
+    own_profile, _ = resolve_quality_profiles(_db)
+    own_cutoff = (own_profile or {}).get("cutoff_resolution")
+    whisparr_client = None if resolve_whisparr_scope_preset(_db) == "no_whisparr" else _get_whisparr_client()
+    normal_cutoff = vr_cutoff = None
+    if whisparr_client is not None:
+        quality_profile_id, vr_quality_profile_id = resolve_whisparr_quality_profiles(_db)
 
-    def cutoff_for(profile_id):
-        if not profile_id:
-            return None
-        try:
-            return whisparr_client.get_quality_profile_cutoff_resolution(profile_id)
-        except Exception:
-            return None  # best-effort -- a Whisparr hiccup just means nothing gets marked "satisfied"
+        def cutoff_for(profile_id):
+            if not profile_id:
+                return None
+            try:
+                return whisparr_client.get_quality_profile_cutoff_resolution(profile_id)
+            except Exception:
+                return None  # best-effort: the own profile's limit applies
 
-    normal_cutoff = cutoff_for(quality_profile_id)
-    vr_cutoff = cutoff_for(vr_quality_profile_id) if vr_quality_profile_id else None
+        normal_cutoff = cutoff_for(quality_profile_id)
+        vr_cutoff = cutoff_for(vr_quality_profile_id) if vr_quality_profile_id else None
 
     result = {}
     for scene_id in scene_ids:
         height = height_by_id.get(scene_id)
         in_library = height is not None
         applicable_cutoff = vr_cutoff if (is_vr_by_id[scene_id] and vr_cutoff is not None) else normal_cutoff
-        satisfied = bool(in_library and applicable_cutoff is not None and height >= applicable_cutoff)
+        if applicable_cutoff is None:
+            applicable_cutoff = own_cutoff
+        satisfied = bool(in_library and (applicable_cutoff is None or height >= applicable_cutoff))  # no limit anywhere: having it is enough
         whisparr_exists = False
         whisparr_has_file = False
         whisparr_file_mismatch = False
         mismatch_title = None
         mismatch_scene_id = None
-        if not satisfied:
+        if not satisfied and whisparr_client is not None:
             try:
                 movie = whisparr_client.find_by_stash_id(scene_id)
             except Exception:

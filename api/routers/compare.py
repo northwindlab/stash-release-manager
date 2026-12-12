@@ -1,9 +1,13 @@
 """Compare scenes endpoints (2026-09-30, see scene_compare.py)."""
+import threading
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, HTTPException
 
 import duration_check
 import kept_lists
 import library_check_repo
+import review_recheck
 import scene_compare
 import upgrades
 import vr_check
@@ -227,6 +231,43 @@ def review_add(scene_id: str):
     return _compare().review_add(scene_id)
 
 
+@router.post("/review-bulk-status")
+def review_bulk_status(body: dict):
+    return _compare().review_bulk_status(body.get("rows") or [])
+
+
+@router.get("/review-recheck")
+def review_recheck_state():
+    """Progress of a running re-check of the unresolved Review scenes and the result of the last one."""
+    return {**review_recheck.STATE, "last": review_recheck.last_result(_db)}
+
+
+@router.post("/review-recheck")
+def review_recheck_start(body: dict):
+    """Asks the providers again about the Later / Dismissed scenes without an id (in the background); dry_run writes nothing."""
+    if review_recheck.STATE["running"]:
+        return {"started": False, "reason": "already running"}
+    dry_run = bool(body.get("dry_run"))
+    review_recheck.STATE["running"] = True
+    threading.Thread(target=run_recheck, kwargs={"dry_run": dry_run}, daemon=True).start()
+    return {"started": True, "dry_run": dry_run}
+
+
+def run_recheck(dry_run=False):
+    """Also the scheduled job (main.py): a real run stamps last_run:review_recheck."""
+    try:
+        result = review_recheck.run(_compare(), dry_run=dry_run)
+    except Exception as e:  # noqa: BLE001
+        logger.exception("review re-check failed")
+        review_recheck.STATE.update(running=False, result={"error": f"{type(e).__name__}: {e}"})
+        return review_recheck.STATE["result"]
+    if not dry_run and not result.get("skipped"):
+        with _db.connect() as conn:
+            conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('last_run:review_recheck', ?)", (datetime.now(timezone.utc).isoformat(),))
+        _slow_reset()
+    return result
+
+
 @router.get("/review/{scene_id}")
 def review_scene(scene_id: str):
     return _compare().scene(scene_id)
@@ -234,7 +275,7 @@ def review_scene(scene_id: str):
 
 @router.post("/review/{scene_id}/status")
 def review_status(scene_id: str, body: dict):
-    return _compare().review_status(scene_id, body.get("status") == "later", body.get("note"))
+    return _compare().review_status(scene_id, body.get("status"), body.get("note"))
 
 
 @router.post("/review/{scene_id}/move-unmatched")

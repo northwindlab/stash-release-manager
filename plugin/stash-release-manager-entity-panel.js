@@ -1170,6 +1170,7 @@
       const fields = {
         text: (r) => `${r.title || ''} ${r.studio_name || ''}`,
         description: (r) => r.details,
+        tags: (r) => (r.tags || '').split('|').join(' '),
         vr: (r) => r.is_vr,
         provider: (r) => r.provider,
         date: (r) => r.scene_date || r.scene_created,

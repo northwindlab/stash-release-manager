@@ -865,6 +865,7 @@
     const fields = {
       text: (r) => `${r.title || ''} ${r.studio_name || ''}`,
       description: (r) => r.details,
+      tags: (r) => (r.tags || '').split('|').join(' '),
       type: (r) => (r.entity_types && r.entity_types.length === 1 ? r.entity_types[0] : r.entity_type),
       vr: (r) => r.is_vr,
       upgrade: (r) => Boolean(r.upgrade_of),

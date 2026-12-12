@@ -324,6 +324,8 @@ DEFAULTS = {
     # Watch for a StashDB merge of the duplicate entries recorded in scene_alias (kind 'duplicate_entry'): ONE bundled StashDB request
     # per run for all of them (v0.125.0). 999 = paused.
     "stashdb_duplicate_check_interval_hours": "24",
+    # Days between the re-checks of unresolved Review: Identify Scene cases at the providers (review_recheck.py, v0.266.0); 0 = off.
+    "review_recheck_interval_days": "30",
     # Automatic search for the movies on the Movies wishlist (v0.128.0, film_search.py): proposes candidates (Activity > Needs review),
     # never grabs by itself. Off until switched on (Settings > Schedule & Import).
     # What the plugin and the sidecar look after (v0.139.0): 'both', 'scenes' or 'movies' (movies = movies/groups). The switch hides the other

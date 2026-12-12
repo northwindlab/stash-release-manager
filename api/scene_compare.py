@@ -77,15 +77,39 @@ def review_marks(db):
         return {r["scene_id"]: dict(r) for r in conn.execute("SELECT * FROM review_mark").fetchall()}
 
 
-def set_review_mark(db, scene_id, later, note=None):
-    """later=True: 'unresolved/later' (hidden from the default Open view); False: back to open."""
+def set_review_mark(db, scene_id, status, note=None):
+    """'later' (or True): unresolved for now; 'dismissed': nothing to be found, out of every view but "Dismissed"; None / False / 'open': no mark."""
+    status = "later" if status is True else status
     with db.connect() as conn:
-        if later:
-            conn.execute("INSERT INTO review_mark (scene_id, status, note) VALUES (?, 'later', ?) "
-                         "ON CONFLICT(scene_id) DO UPDATE SET note = COALESCE(excluded.note, note), marked_at = datetime('now')",
-                         (norm_id(scene_id), note))
+        sid = norm_id(scene_id)
+        if status in ("later", "dismissed"):
+            row = conn.execute("SELECT status, prev_status FROM review_mark WHERE scene_id = ?", (sid,)).fetchone()
+            prev = None
+            if status == "dismissed":
+                prev = row["prev_status"] if row and row["status"] == "dismissed" else (row["status"] if row else "open")
+            conn.execute("INSERT INTO review_mark (scene_id, status, note, prev_status) VALUES (?, ?, ?, ?) "
+                         "ON CONFLICT(scene_id) DO UPDATE SET status = excluded.status, note = COALESCE(excluded.note, note), "
+                         "prev_status = excluded.prev_status, marked_at = datetime('now')", (sid, status, note, prev))
+            conn.execute("UPDATE review_hit SET fresh = 0 WHERE scene_id = ?", (sid,))  # decided again: the hit is no news any more
         else:
-            conn.execute("DELETE FROM review_mark WHERE scene_id = ?", (norm_id(scene_id),))
+            conn.execute("DELETE FROM review_mark WHERE scene_id = ?", (sid,))
+
+
+def hit_seen(db, scene_id):
+    with db.connect() as conn:
+        r = conn.execute("SELECT seen FROM review_hit WHERE scene_id = ?", (str(scene_id),)).fetchone()
+    return set(json.loads(r["seen"])) if r else set()
+
+
+def hit_store(db, scene_id, matches, seen):
+    with db.connect() as conn:
+        conn.execute("INSERT OR REPLACE INTO review_hit (scene_id, matches, seen, fresh, found_at) VALUES (?, ?, ?, 1, datetime('now'))",
+                     (str(scene_id), json.dumps(matches, ensure_ascii=False), json.dumps(sorted(seen))))
+
+
+def fresh_hits(db):
+    with db.connect() as conn:
+        return {r["scene_id"]: json.loads(r["matches"]) for r in conn.execute("SELECT scene_id, matches FROM review_hit WHERE fresh = 1")}
 
 
 def set_status(db, pair_id, status, note=None):
@@ -446,11 +470,12 @@ class SceneCompare:
             files { path width height duration size } } } }""", {"t": [str(tag_id)]})
         out = []
         marks = review_marks(self.db)
+        hits = fresh_hits(self.db)
         for sc in data["findScenes"]["scenes"]:
             f = (sc["files"] or [{}])[0]
             is_movie = any((f.get("path") or "").startswith(root) for root in self._movie_roots())
             out.append({"id": sc["id"], "kind": "movie" if is_movie else "scene", "folder": os.path.dirname(f.get("path") or ""),
-                        "status": "later" if sc["id"] in marks else "open", "note": (marks.get(sc["id"]) or {}).get("note"), "title": sc["title"], "date": sc["date"], "studio": (sc["studio"] or {}).get("name"),
+                        "status": (marks.get(sc["id"]) or {}).get("status", "open"), "hit": hits.get(sc["id"]), "note": (marks.get(sc["id"]) or {}).get("note"), "title": sc["title"], "date": sc["date"], "studio": (sc["studio"] or {}).get("name"),
                         "performers": [x["name"] for x in sc["performers"]], "provider_ids": len(sc["stash_ids"]),
                         "markers": len(sc["scene_markers"]), "path": f.get("path"), "height": f.get("height"),
                         "minutes": round(f["duration"] / 60, 1) if f.get("duration") else None,
@@ -655,7 +680,9 @@ class SceneCompare:
         keep = [t["id"] for t in stash._graphql("query($id: ID!) { findScene(id: $id) { tags { id } } }", {"id": str(scene_id)})["findScene"]["tags"]
                 if str(t["id"]) != tag_id]
         stash._graphql(UPDATE, {"i": {"id": str(scene_id), "tag_ids": keep}})
-        set_review_mark(self.db, scene_id, False)
+        set_review_mark(self.db, scene_id, None)
+        with self.db.connect() as conn:
+            conn.execute("DELETE FROM review_hit WHERE scene_id = ?", (str(scene_id),))
         unid_invalidate(self.db)  # a scene without an id is a candidate for the Unidentified list again
         history.add("info", "history", "compare", reason, scene_id=str(scene_id), scene_title=full["title"])
 
@@ -669,13 +696,38 @@ class SceneCompare:
         self._remove_review_tag(scene_id, full, f"Review finished: tag '{self.REVIEW_TAG}' removed (backup {os.path.basename(backup)})")
         return {"ok": True}
 
-    def review_status(self, scene_id, later, note=None):
-        """'Later' = looked at, cannot be resolved now: stays tagged, leaves the default Open view."""
+    def review_status(self, scene_id, status, note=None):
+        """'later' = looked at, cannot be resolved now. 'dismissed' = no provider will ever know it. 'open' = back to the list. 'restore' = a
+        dismissed scene back to where it was. The scene stays tagged in Stash in every case."""
         err = self._check_member(0, scene_id)
         if err:
             return {"error": err}
-        set_review_mark(self.db, scene_id, bool(later), note)
-        return {"ok": True, "status": "later" if later else "open"}
+        if status == "restore":
+            mark = review_marks(self.db).get(norm_id(scene_id)) or {}
+            status = mark.get("prev_status") or "open"
+        if status not in ("open", "later", "dismissed"):
+            return {"error": f"unknown status {status!r}"}
+        set_review_mark(self.db, scene_id, status, note)
+        return {"ok": True, "status": status}
+
+    def review_bulk_status(self, rows):
+        """The same for many scenes (one Stash request): rows = [{"scene_id", "status"}]. Returns what each had before, for Undo."""
+        stash = self.get_stash()
+        tag_id = stash.find_tag_id(self.REVIEW_TAG)
+        if not tag_id:
+            return {"error": "no scene is in the review list"}
+        data = stash._graphql("""query($t: [ID!]) { findScenes(scene_filter: {tags: {value: $t, modifier: INCLUDES}}, filter: {per_page: -1}) {
+            scenes { id } } }""", {"t": [str(tag_id)]})
+        tagged = {sc["id"] for sc in data["findScenes"]["scenes"]}
+        marks = review_marks(self.db)
+        previous = []
+        for row in rows:
+            sid, status = str(row.get("scene_id")), row.get("status")
+            if sid not in tagged or status not in ("open", "later", "dismissed"):
+                continue
+            previous.append({"scene_id": sid, "status": (marks.get(sid) or {}).get("status", "open")})
+            set_review_mark(self.db, sid, status)
+        return {"ok": True, "previous": previous}
 
     # ---------- Movies & groups review (v0.95.0) ----------
 
@@ -934,6 +986,8 @@ class SceneCompare:
         imp._cleanup_dirs([old_dir])
         history.add("info", "history", "compare", "File parked in _UNMATCHED until the scene can be identified",
                     scene_id=str(scene_id), scene_title=full["title"], details={"old": path, "new": new_path, "backup": backup})
+        if (review_marks(self.db).get(norm_id(scene_id)) or {}).get("status") == "dismissed":
+            return {"ok": True, "path": new_path, "tag_removed": False}  # stays dismissed: without the tag it would be listed as unidentified again
         tag_removed = True
         try:  # parked = settled for the review list (the backup above holds the tags)
             self._remove_review_tag(scene_id, full, f"Review finished: parked in _UNMATCHED, tag '{self.REVIEW_TAG}' removed")

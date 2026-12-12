@@ -520,6 +520,12 @@ def main():
     elif mode == "compare_review_status":
         result = _post(sidecar_url, f"/maintenance/compare/review/{quote(str(args.get('scene_id')))}/status",
                        {"status": args.get("status"), "note": args.get("note")}, timeout=30)
+    elif mode == "compare_review_bulk_status":
+        result = _post(sidecar_url, "/maintenance/compare/review-bulk-status", {"rows": args.get("rows") or []}, timeout=300)
+    elif mode == "compare_review_recheck":
+        result = _post(sidecar_url, "/maintenance/compare/review-recheck", {"dry_run": bool(args.get("dry_run"))}, timeout=30)
+    elif mode == "compare_review_recheck_state":
+        result = _get(sidecar_url, "/maintenance/compare/review-recheck", timeout=30)
     elif mode == "compare_review_unmatched":
         result = _post(sidecar_url, f"/maintenance/compare/review/{quote(str(args.get('scene_id')))}/move-unmatched", {}, timeout=900)
     elif mode == "compare_movie_info":

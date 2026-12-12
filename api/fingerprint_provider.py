@@ -6,6 +6,10 @@ StashDB and the user-added stash-boxes speak the stash-box GraphQL protocol and 
 hash at a time (`HashLookup`)."""
 import time
 
+import requests
+
+from library_import import _with_retry
+
 NAMES = {"stashdb": "StashDB", "theporndb": "ThePornDB"}
 
 
@@ -26,7 +30,13 @@ class HashLookup:
             for fp in fps:
                 if fp.get("algorithm") not in ("OSHASH", "MD5"):
                     continue
-                for m in self.client.find_scenes_by_hash(fp["hash"], fp["algorithm"]):
+                try:
+                    matches = _with_retry(self.client.find_scenes_by_hash, fp["hash"], fp["algorithm"])  # ThePornDB throttles (HTTP 429)
+                except requests.HTTPError as e:
+                    if fp["algorithm"] == "MD5" and e.response is not None and e.response.status_code == 422:
+                        continue  # ThePornDB refuses a lookup by MD5: the other hashes of the file still count
+                    raise
+                for m in matches:
                     found.setdefault(m["id"], m)
                 time.sleep(self.delay)
             out.append(list(found.values()))

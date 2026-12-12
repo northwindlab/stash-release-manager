@@ -2955,6 +2955,16 @@
       },
     }));
 
+    const recheckInput = el('input', { type: 'number', min: '0', step: '1', value: settings.review_recheck_interval_days || '30' });
+    section.appendChild(el('br'));
+    section.appendChild(el('label', {}, ['Re-check unresolved Review scenes every (days, 0 = off): ', recheckInput]));
+    section.appendChild(el('button', {
+      className: 'srw-btn', textContent: 'Save',
+      onClick: async () => {
+        await window.SRW.runOp('settings_set', { key: 'review_recheck_interval_days', value: recheckInput.value });
+      },
+    }));
+
     // Scan method (2026-09-25) -- see routers/settings.py's scan_mode.
     const scanModeSelect = el('select', {}, [
       el('option', { value: 'feed', textContent: 'New-releases feed (fast, a few requests per provider)' }),

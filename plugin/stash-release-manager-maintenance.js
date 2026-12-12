@@ -4592,7 +4592,8 @@
     let reviewView = null;
     let reviewOpenId = null;
     // Open = not looked at / still to do; Later = looked at, cannot be resolved now (stays tagged in Stash).
-    const REVIEW_FILTERS = [['open', 'Open'], ['later', 'Later'], ['ids', 'Has id'], ['', 'All']];
+    // Dismissed (v0.266.0) = no provider will ever know it: out of every other view; the re-check still asks for it.
+    const REVIEW_FILTERS = [['open', 'Open'], ['later', 'Later'], ['ids', 'Has id'], ['', 'All'], ['dismissed', 'Dismissed']];
     let reviewFilter = 'open';
     const reviewFilterBtns = REVIEW_FILTERS.map(([value, label]) => {
       const b = el('button', { className: 'srw-btn srw-btn-sm', textContent: label });
@@ -4610,20 +4611,23 @@
     });
     const applyReviewFilter = () => {
       const inTab = allReview.filter((x) => (x.kind || 'scene') === reviewTab);
-      reviewScenes = inTab.filter((x) => (reviewFilter === 'ids' ? x.provider_ids > 0 : (!reviewFilter || x.status === reviewFilter)));
+      const active = inTab.filter((x) => x.status !== 'dismissed');
+      reviewScenes = reviewFilter === 'dismissed' ? inTab.filter((x) => x.status === 'dismissed')
+        : active.filter((x) => (reviewFilter === 'ids' ? x.provider_ids > 0 : (!reviewFilter || x.status === reviewFilter)));
+      reviewScenes.sort((a, b) => (b.hit ? 1 : 0) - (a.hit ? 1 : 0)); // what the re-check found comes first
       const n = (st) => inTab.filter((x) => x.status === st).length;
-      const counts = { open: n('open'), later: n('later'), ids: inTab.filter((x) => x.provider_ids > 0).length, '': inTab.length };
+      const counts = { open: n('open'), later: n('later'), ids: active.filter((x) => x.provider_ids > 0).length, '': active.length, dismissed: n('dismissed') };
       reviewFilterBtns.forEach((f) => {
         f.b.textContent = `${f.label} (${counts[f.value]})`;
         f.b.classList.toggle('srw-btn-primary', f.value === reviewFilter);
       });
       reviewTabBtns.forEach((t) => {
-        const all = allReview.filter((x) => (x.kind || 'scene') === t.value);
+        const all = allReview.filter((x) => (x.kind || 'scene') === t.value && x.status !== 'dismissed');
         t.b.textContent = `${t.label} (${all.filter((x) => x.status === 'open').length} open / ${all.length})`;
         t.b.classList.toggle('srw-btn-primary', t.value === reviewTab);
       });
       reviewStatus.textContent = ` ${reviewScenes.length} shown`;
-      const identified = inTab.filter((x) => x.provider_ids > 0).length;
+      const identified = active.filter((x) => x.provider_ids > 0).length;
       closeIdentifiedBtn.hidden = !identified || reviewTab !== 'scene'; // not for films: an id alone does not finish a film (it needs its Group)
       closeIdentifiedBtn.textContent = `Close the ${identified} identified one(s)`;
       if (reviewView) reviewView.reload();
@@ -4634,7 +4638,7 @@
     const closeIdentifiedBtn = el('button', { className: 'srw-btn', textContent: 'Close the identified ones', hidden: true,
       title: 'Takes the review tag off every scene of this list that has a provider id now' });
     closeIdentifiedBtn.addEventListener('click', () => {
-      const todo = allReview.filter((x) => (x.kind || 'scene') === reviewTab && x.provider_ids > 0);
+      const todo = allReview.filter((x) => (x.kind || 'scene') === reviewTab && x.provider_ids > 0 && x.status !== 'dismissed');
       window.SRW.confirmInline(closeIdentifiedBtn, `Take the tag “Review: Identify Scene” off ${todo.length} scene(s) that have a provider id? Everything else stays; each state is saved to the backup file first.`, async () => {
         let done = 0;
         for (const x of todo) {
@@ -4648,6 +4652,26 @@
         window.SRW.notify('Review', `${done} scene(s) removed from the review list.`, 'success');
       });
     });
+    // Selection bar (Dismiss n), the same as on the other lists; one Undo puts the scenes back where they were.
+    let reviewShown = [];
+    const reviewFetch = window.SRW.localPageFetcher(() => reviewScenes, {
+      text: (x) => `${x.title || ''} ${x.studio || ''} ${x.path || ''} ${x.id} ${(x.performers || []).join(' ')}`,
+    });
+    const dismissable = (list) => list.filter((x) => x.status !== 'dismissed');
+    const reviewBar = window.SRW.buildBulkDismissBar({
+      getPage: () => dismissable(reviewShown), getTotal: () => dismissable(reviewScenes).length, noun: 'scenes',
+      loadAll: async () => dismissable((await reviewFetch(reviewView.state, 1, 100000)).items),
+      filterActive: () => !!(reviewView && reviewView.state.search), keyOf: (x) => String(x.id), pick: (x) => ({ id: x.id }),
+      dismissChunk: (chunk) => window.SRW.runOp('compare_review_bulk_status', { rows: chunk.map((x) => ({ scene_id: x.id, status: 'dismissed' })) }),
+      undo: (rows) => window.SRW.runOp('compare_review_bulk_status', { rows }),
+      onDone: async () => { await loadReview(); },
+      redraw: () => reviewView.reload(),
+    });
+    async function setReviewStatus(id, status) {
+      const r = await window.SRW.runOp('compare_review_status', { scene_id: id, status });
+      if (r.error) window.SRW.notify('Review', r.error, 'error');
+      return !r.error;
+    }
     async function loadReview() {
       reviewStatus.textContent = ' loading…';
       const r = await window.SRW.runOp('compare_review_list');
@@ -4657,12 +4681,15 @@
         reviewView = window.SRW.buildFilteredPagedList({
           filters: ['search'], perPage: 20, showFilterBarFrom: 10,
           emptyText: 'No scene here. “Later” holds the cases you looked at and could not resolve yet; the tag is “Review: Identify Scene”.',
-          fetchPage: window.SRW.localPageFetcher(() => reviewScenes, {
-            text: (x) => `${x.title || ''} ${x.studio || ''} ${x.path || ''} ${x.id} ${(x.performers || []).join(' ')}`,
-          }),
-          renderItems: (items) => el('ul', { className: 'srw-release-list' }, items.map(buildReviewRow)),
+          fetchPage: reviewFetch,
+          renderItems: (items) => {
+            reviewShown = items;
+            const ul = el('ul', { className: 'srw-release-list' }, items.map(buildReviewRow));
+            reviewBar.update();
+            return ul;
+          },
         });
-        reviewList.appendChild(reviewView.node);
+        reviewList.append(reviewBar.node, reviewView.node);
       }
       applyReviewFilter();
       window.dispatchEvent(new Event('srw:counts-changed'));
@@ -4685,20 +4712,47 @@
       ]);
     }
 
+    // What the re-check found, with the provider page of each candidate and its length next to the file's.
+    function reviewHit(x) {
+      return el('div', { className: 'srw-hint' }, x.hit.map((m) => el('div', {}, [
+        `${m.kind === 'exact' ? 'Same fingerprint' : 'Similar picture'} at ${m.provider_name}: `,
+        m.url ? el('a', { href: m.url, target: '_blank', rel: 'noopener noreferrer', textContent: m.title || m.id }) : (m.title || m.id),
+        m.seconds ? ` (${Math.round(m.seconds / 60)} min)` : '',
+      ])));
+    }
+
     // The row layout of the Wishlist / Stuck lists (v0.240.1): thumbnail, text on the left, the buttons in one column on the right.
     function buildReviewRow(x) {
       const thumb = el('a', { className: 'srw-release-thumb-link', href: `/scenes/${x.id}`, target: '_blank', rel: 'noopener noreferrer', title: 'Open the scene in Stash (new tab)' },
         [el('img', { className: 'srw-release-thumb', src: `/scene/${x.id}/screenshot`, alt: '', loading: 'lazy' })]);
+      const dismissed = x.status === 'dismissed';
+      const exact = (x.hit || []).some((m) => m.kind === 'exact');
+      const action = dismissed
+        ? el('button', { className: 'srw-btn srw-btn-sm', textContent: 'Restore', onClick: async () => { if (await setReviewStatus(x.id, 'restore')) loadReview(); } })
+        : el('button', { className: 'btn btn-outline-danger srw-btn-fit srw-btn-dismiss', textContent: 'Dismiss',
+          title: 'No provider will ever know it: leaves every list but “Dismissed”; the scene and its file stay as they are',
+          onClick: async () => {
+            const before = x.status;
+            if (!await setReviewStatus(x.id, 'dismissed')) return;
+            window.SRW.dismissedNotice(`Dismissed: ${x.title || `scene #${x.id}`}`, 'It is under “Dismissed”; nothing on the scene changed.',
+              () => window.SRW.runOp('compare_review_status', { scene_id: x.id, status: before }), () => loadReview());
+            loadReview();
+          } });
       return window.SRW.arrangeReleaseRow(el('li', { className: 'srw-release-item' }, [
+        dismissed ? null : reviewBar.checkbox(x),
         thumb,
         el('span', { className: 'srw-release-title', textContent: x.title || (x.path || '').split('/').pop() || `Scene ${x.id}` }),
-        el('span', { className: 'srw-upgrade-reason srw-upgrade-reason-vr_2d', textContent: x.status === 'later' ? 'later' : (x.provider_ids ? 'has id' : 'no id') }),
+        x.hit ? el('span', { className: `srw-upgrade-reason ${exact ? 'srw-upgrade-reason-ok' : 'srw-upgrade-reason-vr_low_quality'}`,
+          textContent: exact ? 'new match' : 'possible match, needs review (re-encode?)' }) : null,
+        el('span', { className: 'srw-upgrade-reason srw-upgrade-reason-vr_2d', textContent: x.status !== 'open' ? x.status : (x.provider_ids ? 'has id' : 'no id') }),
         el('span', { className: 'srw-release-date', textContent: `#${x.id} — ${x.height ? `${x.height}p` : '?'}, ${x.minutes == null ? '?' : x.minutes} min, ${x.mb == null ? '?' : x.mb} MB, `
           + `${x.markers} marker(s)${(x.performers || []).length ? `, ${x.performers.join(', ')}` : ''}` }),
         reviewCompare(x),
+        x.hit ? reviewHit(x) : null,
         el('div', { className: 'srw-hint srw-maintenance-file-path', textContent: x.path || '' }),
         el('button', { className: 'srw-btn srw-btn-sm srw-btn-primary', textContent: 'Review', onClick: () => openReview(x.id) }),
-      ]), {});
+        action,
+      ].filter(Boolean)), {});
     }
 
     // The review opens in a modal (v0.240.1) over the list instead of below it; closing it (x, Escape, a click beside it, or any finished action) stops the players.
@@ -4864,7 +4918,7 @@
         title: 'Parks the file in scenes/_UNMATCHED (old sub folders kept) and takes the review tag off, so it leaves this list' });
       parkBtn.hidden = (s.files || []).some((f) => (f.path || '').includes('/_UNMATCHED/')); // already parked (in any _UNMATCHED folder)
       parkBtn.addEventListener('click', (e) => window.SRW.confirmInline(e.currentTarget,
-        `Move the file of scene #${s.id} to scenes/_UNMATCHED/? The scene stays in Stash (path changes, a scan follows) and the review tag is removed.`,
+        `Move the file of scene #${s.id} to scenes/_UNMATCHED/? The scene stays in Stash (path changes, a scan follows) and ${dismissed ? 'it stays dismissed' : 'the review tag is removed'}.`,
         async () => {
           parkBtn.disabled = true;
           const r = await window.SRW.runOp('compare_review_unmatched', { scene_id: s.id });
@@ -4873,9 +4927,16 @@
           window.SRW.notify('Review', `Moved to ${r.path}`, 'success');
           closeReview(); loadReview();
         }));
+      const entry = allReview.find((x) => x.id === s.id) || {};
+      const dismissed = entry.status === 'dismissed';
+      const dismissBtn = el('button', { className: 'btn btn-outline-danger srw-btn-fit srw-btn-dismiss', textContent: 'Dismiss',
+        title: 'No provider will ever know it: leaves every list but “Dismissed”',
+        onClick: async () => { if (await setReviewStatus(s.id, 'dismissed')) { closeReview(); loadReview(); } } });
+      const restoreBtn = el('button', { className: 'srw-btn', textContent: 'Restore', onClick: async () => { if (await setReviewStatus(s.id, 'restore')) { closeReview(); loadReview(); } } });
       const doneBtn = el('button', { className: 'srw-btn srw-btn-primary', textContent: 'Review done' });
       doneBtn.addEventListener('click', (e) => window.SRW.confirmInline(e.currentTarget,
-        `Take the tag “Review: Identify Scene” off scene #${s.id}? Everything else on the scene stays; the state is saved to the backup file.`,
+        `Take the tag “Review: Identify Scene” off scene #${s.id}? Everything else on the scene stays; the state is saved to the backup file.`
+          + (entry.provider_ids ? '' : ' It has no provider id, so it will be listed under Unidentified scenes again (use Dismiss if no provider knows it).'),
         async () => {
           const r = await window.SRW.runOp('compare_review_done', { scene_id: s.id });
           if (r.error) { window.SRW.notify('Review', r.error, 'error'); return; }
@@ -4886,11 +4947,39 @@
       reviewViewer.replaceChildren(...[
         bar,
         el('div', { className: 'srw-cmp-grid srw-cmp-grid-one' }, [col]),
-        (allReview.find((x) => x.id === s.id) || {}).kind === 'movie' ? buildMoviePanel(s) : null,
-        el('div', { className: 'srw-toolbar' }, [doneBtn, (allReview.find((x) => x.id === s.id) || {}).status === 'later' ? reopenBtn : laterBtn, parkBtn,
-          el('button', { className: 'srw-btn', textContent: 'Close', onClick: () => { closeReview(); } })]),
+        entry.kind === 'movie' ? buildMoviePanel(s) : null,
+        el('div', { className: 'srw-toolbar' }, [doneBtn, dismissed ? restoreBtn : (entry.status === 'later' ? reopenBtn : laterBtn), parkBtn,
+          dismissed ? null : dismissBtn,
+          el('button', { className: 'srw-btn', textContent: 'Close', onClick: () => { closeReview(); } })].filter(Boolean)),
       ].filter(Boolean));
     }
+
+    // Re-check at the providers (v0.266.0): monthly on its own; the button asks now.
+    const recheckStatus = el('p', { className: 'srw-hint' });
+    let recheckTimer = null;
+    const recheckText = (r) => (r.error ? `error: ${r.error}` : `${r.checked} checked, ${r.exact} new match(es), ${r.similar} possible (re-encode?)`
+      + (r.errors ? `, ${r.errors} failed lookup(s)` : ''));
+    async function recheckPoll(reloadWhenDone) {
+      clearTimeout(recheckTimer);
+      const r = await window.SRW.runOp('compare_review_recheck_state');
+      if (r.error || !recheckStatus.isConnected) return;
+      if (r.running) {
+        recheckStatus.textContent = `Asking the providers… ${r.done} / ${r.total}`;
+        recheckTimer = setTimeout(() => recheckPoll(true), 4000);
+        return;
+      }
+      const last = reloadWhenDone ? r.result : r.last;
+      recheckStatus.textContent = last ? `Last re-check${last.at ? ` ${new Date(`${last.at.replace(' ', 'T')}Z`).toLocaleDateString()}` : ''}: ${recheckText(last)}` : 'Not re-checked yet.';
+      if (reloadWhenDone) loadReview();
+    }
+    const recheckBtn = window.SRW.iconButton('button', 'faFingerprint', 'Re-check at the providers', {
+      className: 'srw-btn', title: 'Ask the providers again about the “Later” and “Dismissed” scenes without an id; hits come back to Open, nothing is assigned',
+      onClick: async () => {
+        const r = await window.SRW.runOp('compare_review_recheck', {});
+        if (r.error) { window.SRW.notify('Re-check', r.error, 'error'); return; }
+        recheckStatus.textContent = 'Asking the providers…';
+        recheckTimer = setTimeout(() => recheckPoll(true), 2000);
+      } });
 
     const reviewSection = el('details', { className: 'srw-settings-section srw-panel srw-compare' }, [
       el('summary', { textContent: 'Review: Identify Scene' }),
@@ -4898,16 +4987,18 @@
         className: 'srw-hint',
         textContent: 'Scenes and films marked with the Stash tag “Review: Identify Scene” (wrong matches that were reset, cases no provider knows). The tab “Movies & groups” holds the films of the movie folders: ThePornDB movie search and “create group” come with the player. '
           + 'Play the file, look at real frames, identify by fingerprint or name, search through a Stash scraper, or put a provider id on it. '
-          + '“Review done” takes the tag off. Every change is saved to compare_removed_ids.jsonl and History first.',
+          + '“Review done” takes the tag off; “Dismiss” is for what no provider will ever know. Once a month the providers are asked again about “Later” and “Dismissed”. Every change is saved to compare_removed_ids.jsonl and History first.',
       }),
       REVIEW_TABS.length > 1 ? el('div', { className: 'srw-subtabs' }, reviewTabBtns.map((t) => t.b)) : null,
-      el('div', { className: 'srw-toolbar' }, [el('span', { className: 'srw-view-toggle' }, reviewFilterBtns.map((f) => f.b)), window.SRW.iconButton('button', 'faRotate', 'Reload', { className: 'srw-btn', title: 'Reload: ask again, the list shown is a kept one', onClick: () => loadReview() }), closeIdentifiedBtn, reviewStatus]),
+      el('div', { className: 'srw-toolbar' }, [el('span', { className: 'srw-view-toggle' }, reviewFilterBtns.map((f) => f.b)), window.SRW.iconButton('button', 'faRotate', 'Reload', { className: 'srw-btn', title: 'Reload: ask again, the list shown is a kept one', onClick: () => loadReview() }), recheckBtn, closeIdentifiedBtn, reviewStatus]),
+      recheckStatus,
       reviewList,
     ]);
     // Only the part that is shown is loaded (each area is its own page now).
     if (part === 'review') {
       reviewSection.open = true;
       loadReview();
+      setTimeout(() => recheckPoll(false), 0); // once the section is on the page
       return reviewSection;
     }
     load();
