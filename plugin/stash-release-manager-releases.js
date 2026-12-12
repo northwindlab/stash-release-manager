@@ -275,6 +275,7 @@
 
     // View switch = navigation (second level, like Stash's pills), not a filter and not an action button.
     // Not placed here: tabifyReleaseSections() puts it on top of the "New releases" pane (it only applies to that pane).
+    recentButtonEl = recentModeBtn; // the row is out of the page while a view is built, so the page cannot be asked for the button
     recentModeBtn.addEventListener('click', async () => {
       viewMode = 'recent';
       setActiveModeBtn();
@@ -500,6 +501,7 @@
   async function renderCurrentView(container) {
     // Hidden until the view is complete: the status sections used to show up one by one as open lists and only turned into tabs at the end
     // ("first the list appears, then the view switches", v0.175.0). A short note stands in meanwhile.
+    if (viewMode !== 'recent') updateRecentCount(); // the Recently found list sets the number itself
     const area = container.querySelector('.srw-releases-page-list');
     const note = window.SRW.el('p', { className: 'srw-hint srw-loading-note', textContent: 'Loading…' });
     if (area) { area.hidden = true; area.before(note); }
@@ -916,6 +918,25 @@
     tabifyReleaseSections(container);
   }
 
+  // The number on the "Recently found" button (v0.265.15): how many undecided scenes of the months before this one the default view would list. Read when a
+  // view is drawn; the Recently found list itself sets it to its own total.
+  let recentButtonEl = null;
+  const recentButton = () => recentButtonEl;
+  async function updateRecentCount() {
+    if (!recentButton()) return;
+    try {
+      loadFilterPresets(await window.SRW.runOp('settings_get_all'));
+      applyDefaultPreset();
+      const r = await window.SRW.runOp('releases_query', {
+        statuses: ['new'], date_until: endOfLastMonth(), undecided: true, page: 1, per_page: 1,
+        vr: listVrFilter === 'all' ? null : listVrFilter, entity_type: listTypeFilter === 'both' ? null : listTypeFilter,
+        providers: window.SRW.providersSelected(listProviderFilter),
+      });
+      const btn = recentButton();
+      if (!r.error && btn) btn.textContent = `Recently found (${r.total})`;
+    } catch (e) { /* the button keeps its name */ }
+  }
+
   // The last day of the month before this one, as YYYY-MM-DD ("Recently found" leaves the current month to the Calendar).
   function endOfLastMonth() {
     const d = new Date(new Date().getFullYear(), new Date().getMonth(), 0);
@@ -1316,6 +1337,7 @@
       onTotal: (total, active) => {
         shownTotal = total; shownFiltered = active;
         summary.textContent = `${label} — ${total}${active ? ' (filtered)' : ''}`;
+        if (isRecent && recentButton()) recentButton().textContent = `Recently found (${total})`;
         if (bar && !total) { shownRows = []; bar.update(); }
       },
     });

@@ -6,6 +6,9 @@ Version rules (from 0.199.0 on; before, almost every change raised the MINOR num
 MINOR = a new capability a user can use, or a change that needs the user to act; MAJOR = something that worked breaks. 1.0.0 comes when the
 install guide has been proven on other machines. Documentation only gets no version.
 
+## 0.265.15
+- **The "Recently found" button shows a number.** "Recently found (32)": how many undecided scenes of earlier months are waiting for a decision.
+
 ## 0.265.14
 - **"Recently found" no longer lists scenes that are green in the Calendar.** A scene that is new under one watched entity but on the wishlist or imported under another is left out, and so is what the library or Whisparr already has.
 
